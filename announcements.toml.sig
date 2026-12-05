@@ -2,7 +2,7 @@
   "format": 1,
   "kind": "file",
   "name": "announcements.toml",
-  "sha256": "351ecb08f9e6fefeb70fe5291a3a545cbb6c84df9e137943dd06952c6186c227",
+  "sha256": "b9328108959371306e89dd50de6c58d0ffb2a87176cb67a4b26df7f1151c6de8",
   "key": "main",
-  "signature": "l859f8n3YsFM4BYbYRJs5iubEuw+EtpziX2E5tL1eMwB79lEu/f0pBRr+4m6OBh5L1cOlQllkSs3RSwRmBTxCQ=="
+  "signature": "LI+IWN/KUhNTXpdCjxnNch4u4CnUF8jf2+uLwQnC73BI3j2EPZE98mT87xzck5p1M/I3Mod6UDr8aO31CSWqDg=="
 }
