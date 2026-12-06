@@ -7,12 +7,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from core.tgproxy import settings
 from core.updates import tgproxy as updater
 from core.updates import component_transaction as transaction
 
@@ -83,6 +85,26 @@ class TgProxyUpdateTests(unittest.TestCase):
         self.assertFalse((self.target / "src.new").exists())
         self.assertFalse(transaction.transaction_dir(self.target).exists())
         self.probe.assert_called_once_with(self.target / "src.new")
+
+    def test_removed_dc_addresses_stay_removed_after_update_and_config_reload(self):
+        import tomli_w
+
+        config_path = self.root / "config.toml"
+        remaining = ["4:149.154.167.220"]
+        for addresses in (remaining, []):
+            with self.subTest(addresses=addresses):
+                config_path.write_text(tomli_w.dumps({"tgproxy": {"dc_ip": addresses}}), encoding="utf-8")
+                self.install()
+                config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+                legacy = {"secret": "a" * 32, "dc_ip": list(settings.DEFAULTS["dc_ip"])}
+                with patch.object(settings, "_read_legacy", return_value=legacy):
+                    settings.ensure_config(config)
+                self.assertEqual(config["tgproxy"]["dc_ip"], addresses)
+                args, _ = settings.build_args(config["tgproxy"])
+                self.assertEqual(
+                    [arg for arg in args if arg.startswith("--dc-ip")],
+                    [f"--dc-ip={value}" for value in addresses] or ["--dc-ip"],
+                )
 
     def test_first_install(self):
         self.target = self.root / "first"

@@ -158,6 +158,9 @@ def ensure_config(config: dict) -> bool:
         legacy = _read_legacy()
         if legacy:
             logger.info("TG Proxy: настройки перенесены из %APPDATA%\\TgWsProxy\\config.json")
+            # Список FlowZap мог быть сокращён или очищен пользователем.
+            if isinstance(tg.get("dc_ip"), list):
+                legacy.pop("dc_ip", None)
             tg.update(legacy)
         else:
             tg["secret"] = new_secret()

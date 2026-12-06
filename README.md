@@ -7,7 +7,7 @@
 [![Скачать](https://img.shields.io/github/v/release/xxFireflyxx/FlowZap-Zapret-GUI?label=%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C&style=for-the-badge&color=22e4ff&labelColor=0d0f1c)](https://github.com/xxFireflyxx/FlowZap-Zapret-GUI/releases/latest)
 [![Загрузки](https://img.shields.io/github/downloads/xxFireflyxx/FlowZap-Zapret-GUI/total?label=%D0%B7%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&style=for-the-badge&color=7c5cff&labelColor=0d0f1c)](https://github.com/xxFireflyxx/FlowZap-Zapret-GUI/releases)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-20e39c?style=for-the-badge&labelColor=0d0f1c)](#-установка)
-[![Kaspersky: безопасно](https://img.shields.io/badge/Kaspersky-%D0%B1%D0%B5%D0%B7%D0%BE%D0%BF%D0%B0%D1%81%D0%BD%D0%BE-3cffa0?style=for-the-badge&labelColor=0d0f1c)](https://opentip.kaspersky.com/B115DF60B4E2063457161B656D63626229C402240CE68FD51800686909E80E80/results?tab=upload)
+[![Kaspersky: безопасно](https://img.shields.io/badge/Kaspersky-%D0%B1%D0%B5%D0%B7%D0%BE%D0%BF%D0%B0%D1%81%D0%BD%D0%BE-3cffa0?style=for-the-badge&labelColor=0d0f1c)](https://opentip.kaspersky.com/F52B366EE66F477E5999540EA405E5D96FAD2962B9E2B2741ADD528D61F9C08C/?tab=upload)
 
 **Русский** · [English](#english)
 
@@ -176,7 +176,7 @@ FlowZap — приложение для Windows, которое возвраща
 
 ## 🛡️ Проверка безопасности
 
-Сборка **FlowZap 1.1.3** прошла проверку без срабатываний, в том числе у Kaspersky. Отчёты для `FlowZap.exe`: **[VirusTotal](https://www.virustotal.com/gui/file/b115df60b4e2063457161b656d63626229c402240ce68fd51800686909e80e80)** · **[Kaspersky OpenTIP](https://opentip.kaspersky.com/B115DF60B4E2063457161B656D63626229C402240CE68FD51800686909E80E80/results?tab=upload)**.
+Сборка **FlowZap 1.1.3** прошла проверку без срабатываний, в том числе у Kaspersky. Отчёты для `FlowZap.exe`: **[VirusTotal](https://www.virustotal.com/gui/file/b115df60b4e2063457161b656d63626229c402240ce68fd51800686909e80e80)** · **[Kaspersky OpenTIP](https://opentip.kaspersky.com/F52B366EE66F477E5999540EA405E5D96FAD2962B9E2B2741ADD528D61F9C08C/?tab=upload)**.
 
 О возможных ложных срабатываниях и драйвере WinDivert — [в FAQ](#antivirus).
 
