@@ -11,7 +11,7 @@
 // пользователей, вошедших в Windows на этом компьютере (не по сети).
 //
 // Безопасность:
-//   * служба запускает только свой winws.exe из своей папки в Program Files
+//   * служба запускает только свой winws.exe или winws2.exe из Program Files
 //     (пользователи её только читают); произвольные программы — нет;
 //   * файлы (списки, .bin) клиент присылает содержимым — служба не открывает
 //     пути, указанные клиентом, и пишет их только в свою папку run\;
@@ -19,7 +19,8 @@
 //     параметры из новых версий zapret проходят без обновления службы):
 //     «--имя[=значение]», значение — только из букв, цифр и . _ , : = + ! -
 //     (без путей, кавычек, @ и знаков, которые winws или cygwin могли бы
-//     развернуть в путь);
+//     развернуть в путь). Для Zapret 2 разрешены только параметры штатных
+//     пресетов, Lua-файлы своей копии и действия из проверенного архива;
 //   * свой winws служба обновляет только сама: скачивает релиз Flowseal с
 //     GitHub (или зеркала SourceForge) и сверяет sha256 из GitHub API; от
 //     клиента — лишь номер версии, файлов от него служба не берёт;
@@ -61,8 +62,8 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("FlowZap Service")]
 [assembly: AssemblyDescription("Фоновая служба FlowZap: запуск обхода и системные настройки")]
 [assembly: AssemblyProduct("FlowZap")]
-[assembly: AssemblyVersion("1.4.3.0")]
-[assembly: AssemblyFileVersion("1.4.3.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyFileVersion("1.5.0.0")]
 
 namespace FlowZap.Service
 {
@@ -70,7 +71,7 @@ namespace FlowZap.Service
     {
         public const string ServiceName = "FlowZapService";
         public const string DisplayName = "FlowZap Service";
-        public const string Version = "1.4.3";
+        public const string Version = "1.5.0";
         public const int Protocol = 1;
         // Файлы пресета (списки, .bin) — сейчас около 2 МБ; сообщение — они в base64
         public const int MaxRequestBytes = 16 * 1024 * 1024;
@@ -79,6 +80,16 @@ namespace FlowZap.Service
         public const int MaxLines = 300;
         public const string ReadyMark = "capture is started";
         public static readonly string[] EngineFiles = { "winws.exe", "cygwin1.dll", "WinDivert.dll", "WinDivert64.sys" };
+        public const string Zapret2Tag = "2.0.0";
+        public static readonly string[] Engine2Lua = {
+            "blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua", "quic-upgrade.lua",
+            "wssize-compensate.lua", "wssize-retry.lua"
+        };
+        public static readonly string[] Engine2Bin = { "winws2.exe", "cygwin1.dll", "WinDivert.dll", "WinDivert64.sys" };
+        public static bool IsZapret2(string tag)
+        {
+            return string.Equals(tag.TrimStart('v', 'V'), Zapret2Tag, StringComparison.Ordinal);
+        }
         // Для --console (разработка): своя папка и своё имя канала
         public static string PipeName = "flowzap-service";
         public static bool ConsoleMode;
@@ -278,9 +289,42 @@ namespace FlowZap.Service
         static readonly Regex ValueChars = new Regex(@"\A[A-Za-z0-9._,:=+!-]*\z");
         // Отладка winws пишет в вывод адреса и сайты всего трафика компьютера,
         // а вывод служба отдаёт любому клиенту канала. FlowZap её не использует
-        static readonly HashSet<string> Forbidden = new HashSet<string> { "--debug" };
+        static readonly HashSet<string> Forbidden = new HashSet<string> { "--debug", "--lua-init" };
+        static readonly HashSet<string> Engine2Options = new HashSet<string> {
+            "--blob", "--filter-l7", "--filter-tcp", "--filter-udp", "--hostlist",
+            "--hostlist-domains", "--hostlist-exclude", "--hostlist-exclude-domains",
+            "--import", "--in-range", "--ipcache-hostname", "--ipcache-lifetime", "--ipset",
+            "--ipset-exclude", "--lua-desync", "--name", "--new", "--out-range",
+            "--payload", "--template", "--wf-tcp-empty", "--wf-tcp-out", "--wf-udp-out"
+        };
+        static readonly HashSet<string> Engine2FileOptions = new HashSet<string> {
+            "--hostlist", "--hostlist-exclude", "--ipset", "--ipset-exclude"
+        };
+        static readonly string InlineZero = "zero256=string.rep(string.char(0),256)";
 
-        public static StartPlan Parse(Dictionary<string, object> request)
+        static string CheckEngine2Arg(string text, HashSet<string> actions)
+        {
+            int eq = text.IndexOf('=');
+            string option = eq < 0 ? text : text.Substring(0, eq);
+            string value = eq < 0 ? "" : text.Substring(eq + 1);
+            if (option == "--lua-init")
+            {
+                if (value == InlineZero) return "--lua-init=" + InlineZero;
+                foreach (string file in Const.Engine2Lua)
+                    if (value == file)
+                        return "--lua-init=@" + Path.Combine(Paths.Engine, "lua", file);
+                throw new ArgumentException("Неподдерживаемый Lua-файл Zapret 2");
+            }
+            if (!Engine2Options.Contains(option) || Engine2FileOptions.Contains(option))
+                throw new ArgumentException("Недопустимый параметр Zapret 2: " + Cut(option));
+            if (option == "--lua-desync" && !actions.Contains(value))
+                throw new ArgumentException("Действие Lua отсутствует в проверенных пресетах Zapret 2");
+            if (option == "--name" && value.Length <= 80 && Regex.IsMatch(value, @"\A[A-Za-z0-9 ._-]+\z"))
+                return text;
+            return CheckArg(text);
+        }
+
+        public static StartPlan Parse(Dictionary<string, object> request, HashSet<string> engine2Actions = null)
         {
             StartPlan plan = new StartPlan();
             object[] files = request.ContainsKey("files") ? request["files"] as object[] : new object[0];
@@ -307,7 +351,7 @@ namespace FlowZap.Service
                 string text = item as string;
                 if (text != null)
                 {
-                    plan.Args.Add(CheckArg(text));
+                    plan.Args.Add(engine2Actions == null ? CheckArg(text) : CheckEngine2Arg(text, engine2Actions));
                     continue;
                 }
                 Dictionary<string, object> fa = item as Dictionary<string, object>;
@@ -317,6 +361,8 @@ namespace FlowZap.Service
                 string prefix = fa.ContainsKey("prefix") && fa["prefix"] is string ? (string)fa["prefix"] : "";
                 int index = Convert.ToInt32(fa["file"]);
                 if (!OptionName.IsMatch(option) || Forbidden.Contains(option)) throw new ArgumentException("Недопустимый параметр: " + Cut(option));
+                if (engine2Actions != null && (!Engine2FileOptions.Contains(option) || prefix.Length != 0))
+                    throw new ArgumentException("Недопустимый файл Zapret 2: " + Cut(option));
                 if (!FilePrefix.IsMatch(prefix)) throw new ArgumentException("Недопустимый параметр: " + Cut(option));
                 if (index < 0 || index >= plan.Files.Count) throw new ArgumentException("Нет файла для " + option);
                 FileArg arg = new FileArg();
@@ -384,13 +430,25 @@ namespace FlowZap.Service
         static bool CompleteEngine(string directory)
         {
             if (!Directory.Exists(directory)) return false;
-            foreach (string file in Const.EngineFiles)
-            {
-                string path = Path.Combine(directory, file);
-                if (!File.Exists(path) || new FileInfo(path).Length == 0) return false;
-            }
             string version = Path.Combine(directory, "version.txt");
-            return File.Exists(version) && File.ReadAllText(version).Trim().Length > 0;
+            if (!File.Exists(version)) return false;
+            string tag = File.ReadAllText(version).Trim();
+            if (tag.Length == 0) return false;
+            bool modern = Const.IsZapret2(tag);
+            foreach (string file in modern ? Const.Engine2Bin : Const.EngineFiles)
+                if (!NonemptyFile(Path.Combine(directory, file))) return false;
+            if (modern)
+            {
+                foreach (string file in Const.Engine2Lua)
+                    if (!NonemptyFile(Path.Combine(directory, "lua", file))) return false;
+                if (!NonemptyFile(Path.Combine(directory, "lua-actions.txt"))) return false;
+            }
+            return true;
+        }
+
+        static bool NonemptyFile(string path)
+        {
+            return File.Exists(path) && new FileInfo(path).Length > 0;
         }
 
         static void RecoverEngine()
@@ -448,9 +506,40 @@ namespace FlowZap.Service
                     if (hadOld) MoveDirWithRetry(old, Paths.Engine);
                     throw;
                 }
-                try { if (Directory.Exists(old)) Directory.Delete(old, true); }
-                catch (Exception e) { Log.Write("Прежний движок сохранён после обновления: " + e.Message); }
+                // Оставляем проверенный прежний комплект для отката после пробного запуска.
                 AddLine("[служба] winws обновлён до zapret " + ReadEngineVersion());
+            }
+        }
+
+        public Dictionary<string, object> RollbackEngine(string expected, string previous)
+        {
+            lock (gate)
+            {
+                RecoverEngine();
+                string old = Paths.Engine + ".old";
+                Installer.CheckNoReparse(old);
+                string current = ReadEngineVersion();
+                if (current == previous && CompleteEngine(Paths.Engine))
+                    return new Dictionary<string, object> { { "ok", true }, { "engine_version", current } };
+                if (current != expected || !CompleteEngine(old) ||
+                    File.ReadAllText(Path.Combine(old, "version.txt")).Trim() != previous)
+                    throw new InvalidOperationException("Резервная версия движка не совпадает с запросом");
+                StopLocked();
+                KillStrays();
+                Installer.TrySc("stop", "WinDivert");
+                Installer.TrySc("stop", "WinDivert14");
+                string rejected = Paths.Engine + ".rejected-" + Guid.NewGuid().ToString("N");
+                MoveDirWithRetry(Paths.Engine, rejected);
+                try { MoveDirWithRetry(old, Paths.Engine); }
+                catch
+                {
+                    if (!Directory.Exists(Paths.Engine)) MoveDirWithRetry(rejected, Paths.Engine);
+                    throw;
+                }
+                engineVersion = null;
+                try { Directory.Delete(rejected, true); }
+                catch (Exception e) { Log.Write("Не удалось удалить отклонённый комплект: " + e.Message); }
+                return new Dictionary<string, object> { { "ok", true }, { "engine_version", previous } };
             }
         }
 
@@ -469,13 +558,18 @@ namespace FlowZap.Service
 
         public Dictionary<string, object> Start(Dictionary<string, object> request, int client)
         {
-            StartPlan plan = Validation.Parse(request);    // до остановки текущего: плохой запрос ничего не ломает
             lock (gate)
             {
-                foreach (string f in Const.EngineFiles)
+                bool modern = Const.IsZapret2(ReadEngineVersion());
+                bool requestedModern = request.ContainsKey("engine") && (request["engine"] as string) == "winws2";
+                if (modern != requestedModern)
+                    throw new InvalidOperationException("Поколение установленного движка не совпадает с пресетом");
+                foreach (string f in modern ? Const.Engine2Bin : Const.EngineFiles)
                     if (!File.Exists(EngineFile(f)))
                         throw new InvalidOperationException("В службе нет " + f + " — переустановите службу в настройках FlowZap");
-
+                HashSet<string> actions = modern ? new HashSet<string>(File.ReadAllLines(EngineFile("lua-actions.txt"))) : null;
+                // Плохой запрос ничего не останавливает.
+                StartPlan plan = Validation.Parse(request, actions);
                 StopLocked();
                 KillStrays();
                 EnableTimestamps();
@@ -498,14 +592,15 @@ namespace FlowZap.Service
                 StringBuilder cmd = new StringBuilder();
                 foreach (string a in argv) { if (cmd.Length > 0) cmd.Append(' '); cmd.Append(Native.Quote(a)); }
 
-                ProcessStartInfo psi = new ProcessStartInfo(EngineFile("winws.exe"), cmd.ToString());
+                ProcessStartInfo psi = new ProcessStartInfo(EngineFile(modern ? "winws2.exe" : "winws.exe"), cmd.ToString());
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
                 psi.StandardOutputEncoding = Encoding.UTF8;
                 psi.StandardErrorEncoding = Encoding.UTF8;
-                psi.WorkingDirectory = Paths.Run;
+                psi.WorkingDirectory = modern ? Paths.Engine : Paths.Run;
+                if (modern) psi.EnvironmentVariables["EXEDIR"] = Paths.Engine;
 
                 Process p = new Process();
                 p.StartInfo = psi;
@@ -615,7 +710,8 @@ namespace FlowZap.Service
         // Только один WinDivert-перехват на компьютер — другие winws мешали бы
         static void KillStrays()
         {
-            foreach (Process p in Process.GetProcessesByName("winws"))
+            foreach (string name in new[] { "winws", "winws2" })
+            foreach (Process p in Process.GetProcessesByName(name))
             {
                 try { p.Kill(); p.WaitForExit(3000); Log.Write("Завершён посторонний winws, PID " + p.Id); }
                 catch (Exception) { }
@@ -718,7 +814,7 @@ namespace FlowZap.Service
             s["owner"] = running && client == ownerClient;
             if (engineVersion == null) engineVersion = ReadEngineVersion();
             s["engine_version"] = engineVersion;
-            s["features"] = new[] { "app-update" };
+            s["features"] = new[] { "app-update", "zapret2" };
             s["seq"] = seq;
             if (since >= 0)
             {
@@ -757,17 +853,20 @@ namespace FlowZap.Service
             lock (Gate)     // два обновления сразу не нужны
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // + TLS 1.3
-                JavaScriptSerializer json = new JavaScriptSerializer();
-                string api = "https://api.github.com/repos/" + Repo + "/releases/" +
-                             (string.IsNullOrEmpty(tag) ? "latest" : "tags/" + Uri.EscapeDataString(tag));
-                Dictionary<string, object> release;
-                try { release = json.DeserializeObject(Encoding.UTF8.GetString(Fetch(api, 1024 * 1024))) as Dictionary<string, object>; }
-                catch (WebException e)
+                Dictionary<string, object> release = PinnedRelease(tag);
+                if (release == null)
                 {
-                    HttpWebResponse r = e.Response as HttpWebResponse;
-                    if (r != null && r.StatusCode == HttpStatusCode.NotFound)
-                        throw new InvalidOperationException("На GitHub нет релиза zapret " + tag);
-                    throw new InvalidOperationException("GitHub недоступен — не удалось узнать о релизе zapret (" + e.Message + ")");
+                    JavaScriptSerializer json = new JavaScriptSerializer();
+                    string api = "https://api.github.com/repos/" + Repo + "/releases/" +
+                                 (string.IsNullOrEmpty(tag) ? "latest" : "tags/" + Uri.EscapeDataString(tag));
+                    try { release = json.DeserializeObject(Encoding.UTF8.GetString(Fetch(api, 1024 * 1024))) as Dictionary<string, object>; }
+                    catch (WebException e)
+                    {
+                        HttpWebResponse r = e.Response as HttpWebResponse;
+                        if (r != null && r.StatusCode == HttpStatusCode.NotFound)
+                            throw new InvalidOperationException("На GitHub нет релиза zapret " + tag);
+                        throw new InvalidOperationException("GitHub недоступен — не удалось узнать о релизе zapret (" + e.Message + ")");
+                    }
                 }
                 if (release == null || !(release.ContainsKey("tag_name") && release["tag_name"] is string))
                     throw new InvalidOperationException("GitHub вернул непонятный ответ о релизе zapret");
@@ -811,19 +910,22 @@ namespace FlowZap.Service
                 Directory.CreateDirectory(staging);
                 using (ZipArchive archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
                 {
-                    foreach (string f in Const.EngineFiles)
+                    bool modern = Const.IsZapret2(realTag);
+                    foreach (string f in modern ? Const.Engine2Bin : Const.EngineFiles)
+                        ExtractEngineFile(archive, "bin/" + f, Path.Combine(staging, f));
+                    if (modern)
                     {
-                        ZipArchiveEntry found = null;
-                        foreach (ZipArchiveEntry e in archive.Entries)
-                        {
-                            string full = e.FullName.Replace('\\', '/');
-                            if (string.Equals(full, "bin/" + f, StringComparison.OrdinalIgnoreCase) ||
-                                full.EndsWith("/bin/" + f, StringComparison.OrdinalIgnoreCase)) { found = e; break; }
-                        }
-                        if (found == null) throw new InvalidOperationException("В архиве zapret нет bin/" + f);
-                        using (Stream src = found.Open())
-                        using (FileStream dst = File.Create(Path.Combine(staging, f)))
-                            src.CopyTo(dst);
+                        Directory.CreateDirectory(Path.Combine(staging, "lua"));
+                        foreach (string f in Const.Engine2Lua)
+                            ExtractEngineFile(archive, "lua/" + f, Path.Combine(staging, "lua", f));
+                        string blobs = File.ReadAllText(Path.Combine(staging, "lua", "blobs.lua"));
+                        HashSet<string> blobFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (Match match in Regex.Matches(blobs, @"""([A-Za-z0-9_-]+\.bin)"""))
+                            blobFiles.Add(match.Groups[1].Value);
+                        if (blobFiles.Count == 0) throw new InvalidOperationException("В архиве нет списка бинарных данных Zapret 2");
+                        foreach (string f in blobFiles)
+                            ExtractEngineFile(archive, "bin/" + f, Path.Combine(staging, f));
+                        WriteLuaActions(archive, staging);
                     }
                 }
                 File.WriteAllText(Path.Combine(staging, "version.txt"), realTag);
@@ -834,6 +936,74 @@ namespace FlowZap.Service
                 result["engine_version"] = realTag;
                 return result;
             }
+        }
+
+        static Dictionary<string, object> PinnedRelease(string tag)
+        {
+            string version = (tag ?? "").TrimStart('v', 'V');
+            string sha;
+            switch (version)
+            {
+                case Const.Zapret2Tag:
+                    sha = "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70";
+                    break;
+                case "1.10.4":
+                    sha = "291af673bd0238506f9548e0e94ca0abf244000f4c9a06960544fb01c5f97b34";
+                    break;
+                default:
+                    return null;
+            }
+            // Публичные SHA-256 из списка файлов соответствующих релизов Flowseal.
+            string name = "zapret-discord-youtube-" + version + ".zip";
+            return new Dictionary<string, object> {
+                { "tag_name", version },
+                { "assets", new object[] { new Dictionary<string, object> {
+                    { "name", name },
+                    { "browser_download_url", "https://github.com/" + Repo + "/releases/download/" + version + "/" + name },
+                    { "digest", "sha256:" + sha }
+                } } }
+            };
+        }
+
+        static void ExtractEngineFile(ZipArchive archive, string relative, string destination)
+        {
+            ZipArchiveEntry found = null;
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                string full = entry.FullName.Replace('\\', '/');
+                if (!full.Equals(relative, StringComparison.OrdinalIgnoreCase) &&
+                    !full.EndsWith("/" + relative, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found != null) throw new InvalidOperationException("Дублирующийся файл zapret: " + relative);
+                found = entry;
+            }
+            if (found == null || found.Length == 0 || found.Length > MaxZip)
+                throw new InvalidOperationException("В архиве zapret нет корректного файла " + relative);
+            using (Stream source = found.Open())
+            using (FileStream target = File.Create(destination))
+                source.CopyTo(target);
+        }
+
+        static void WriteLuaActions(ZipArchive archive, string staging)
+        {
+            HashSet<string> actions = new HashSet<string>();
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                if (!entry.Name.StartsWith("general", StringComparison.OrdinalIgnoreCase) ||
+                    !entry.Name.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)) continue;
+                if (entry.Length > 256 * 1024) throw new InvalidOperationException("Слишком большой пресет zapret");
+                using (StreamReader reader = new StreamReader(entry.Open()))
+                    foreach (Match match in Regex.Matches(reader.ReadToEnd(), @"--lua-desync=([A-Za-z0-9._,:+=!-]+)"))
+                        actions.Add(match.Groups[1].Value);
+            }
+            if (actions.Count == 0) throw new InvalidOperationException("В архиве нет действий Lua Zapret 2");
+            actions.UnionWith(new[] {
+                "wssize_first_retry", "wssize_compensate", "wssize:wsize=1:scale=1",
+                "fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5",
+                "multidisorder:pos=1,midsld:ip_id=zero",
+                "multidisorder:pos=1,midsld-1:ip_id=zero",
+                "multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero"
+            });
+            File.WriteAllLines(Path.Combine(staging, "lua-actions.txt"), actions);
         }
 
         static byte[] Verified(byte[] data, long size, string sha)
@@ -1756,6 +1926,9 @@ try {
                     return dns.Reset(null);
                 case "engine-update":
                     return EngineUpdater.Update(request.ContainsKey("tag") ? request["tag"] as string : null, engine);
+                case "engine-rollback":
+                    return engine.RollbackEngine(request.ContainsKey("expected") ? request["expected"] as string : null,
+                                                 request.ContainsKey("previous") ? request["previous"] as string : null);
                 case "app-update":
                     return AppUpdate.Begin(request, pipe, pid);
                 default:
@@ -1834,7 +2007,7 @@ try {
                 // winws берём из zapret FlowZap, если он уже скачан. Нет — служба
                 // всё равно ставится (DNS работает), winws появится с zapret.
                 source = string.IsNullOrEmpty(source) ? "" : Path.GetFullPath(source);
-                bool haveEngine = source.Length > 0;
+                bool haveEngine = source.Length > 0 && !Const.IsZapret2(coreVersion ?? "");
                 foreach (string f in Const.EngineFiles)
                     if (haveEngine && !File.Exists(Path.Combine(source, f))) haveEngine = false;
 
@@ -1847,7 +2020,8 @@ try {
                 // winws у уже установленной службы не трогаем: им управляет сама
                 // служба (engine-update), а WinDivert64.sys может быть занят
                 // загруженным драйвером — перезапись обрывала обновление службы.
-                bool engineInstalled = File.Exists(Path.Combine(Paths.Engine, "winws.exe"));
+                bool engineInstalled = File.Exists(Path.Combine(Paths.Engine, "winws.exe")) ||
+                                       File.Exists(Path.Combine(Paths.Engine, "winws2.exe"));
                 if (haveEngine && !engineInstalled)
                 {
                     try
