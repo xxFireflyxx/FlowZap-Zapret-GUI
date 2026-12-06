@@ -94,7 +94,7 @@ def recover(target: Path, component: str = "zapret") -> None:
     _retire(target)
 
 
-def commit(target: Path, component: str = "zapret") -> None:
+def commit(target: Path, component: str = "zapret", *, validate=None) -> None:
     """work/new полностью подготовлена. До committed любой сбой означает откат."""
     work = transaction_dir(target)
     _check_paths(target, work, component)
@@ -111,11 +111,13 @@ def commit(target: Path, component: str = "zapret") -> None:
         if had_old:
             target.rename(work / "old")
         (work / "new").rename(target)
+        if validate is not None:
+            validate()
         with (work / "committed").open("wb") as stream:
             stream.write(b"1")
             stream.flush()
             os.fsync(stream.fileno())
-    except OSError:
+    except Exception as error:
         logger.exception("Замена %s не удалась, возвращаем предыдущую установку", component)
         # Пустая/недописанная отметка не должна означать завершение установки.
         (work / "committed").unlink(missing_ok=True)
@@ -124,6 +126,8 @@ def commit(target: Path, component: str = "zapret") -> None:
         except Exception:
             logger.exception("Откат %s не завершён; резервная копия сохранена", component)
             raise ValueError(f"Не удалось завершить обновление {component}. Перезапустите FlowZap для восстановления") from None
+        if not isinstance(error, OSError):
+            raise
         raise ValueError(f"Не удалось заменить файлы {component} — предыдущая установка сохранена") from None
     # Отказ уборки уже не делает успешную замену неудачной.
     try:

@@ -27,7 +27,7 @@ from core.system import winproc
 from core.zapret import runner
 from core.zapret.runner import WinwsHandle
 from core.service.client import ServiceError
-from core.zapret.winws import build_winws_cmd
+from core.zapret.winws import build_winws_cmd, installed_executable
 
 logger = logging.getLogger(__name__)
 
@@ -232,11 +232,12 @@ def _run_checks_parallel(targets: list[tuple[str, list[str]]]
         futures = {executor.submit(_check_http, url): name
                    for name, urls in targets for url in urls}
         for future in as_completed(futures):
+            name = futures[future]
             result, took, dns = future.result()
             if result == "OK":
                 http_ok += 1
-                ok, total = services[futures[future]]
-                services[futures[future]] = (ok + 1, total)
+                ok, total = services[name]
+                services[name] = (ok + 1, total)
                 if took is not None:
                     times.append(took)
                 if dns is not None:
@@ -269,7 +270,7 @@ class PresetPingManager:
         on_tests_done: Optional[Callable[[bool, str], None]] = None,
     ) -> None:
         self._zapret_dir   = zapret_dir
-        self._winws_exe    = zapret_dir / "bin" / "winws.exe"
+        self._default_exe  = zapret_dir / "bin" / "winws.exe"
         self._results_dir  = zapret_dir / "utils" / "test results"
         self._on_update    = on_update
         self._on_tests_done = on_tests_done
@@ -328,6 +329,10 @@ class PresetPingManager:
             for name, status in results.items():
                 self._on_update(name, status)
         return True
+
+    @property
+    def _winws_exe(self) -> Path:
+        return installed_executable(self._default_exe)
 
     def run_tests(self, presets: list[dict] | None = None, allow_install: bool = False) -> None:
         """

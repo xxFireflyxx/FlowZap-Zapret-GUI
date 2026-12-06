@@ -27,7 +27,7 @@ from ui.widgets.aurora import AuroraBackground
 from core.updates.app import find_exe_asset
 from core.updates.releases import FLOWZAP_REPO, get_latest_release
 from core.updates.tgproxy import TG_PROXY_REPO, get_installed_tg_proxy_version
-from core.updates.zapret import CORE_REPO, get_installed_core_version
+from core.updates.zapret import CORE_REPO, SUPPORTED_CORE_VERSIONS, get_installed_core_version, recent_core_versions
 from core.version import GUI_VERSION
 from ui.tabs.dashboard import DashboardTab
 from ui.tabs.parameters import ParametersTab
@@ -43,6 +43,7 @@ _SETTINGS_TAB = 3
 # Автопроверка обновлений — раз в 3 часа (кэш релизов для неё — чуть моложе,
 # см. _do_check_updates).
 UPDATE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000
+ANNOUNCEMENTS_INTERVAL_MS = 15 * 60 * 1000
 INACTIVE_IDLE_MS = 30_000      # окно не активно столько — сияние на паузе
 UPDATE_CHECK_STARTUP_DELAY_MS = 3000
 # DNS, отложенный до конца проверки обновлений, включается не позже этого
@@ -109,6 +110,14 @@ class MainWindow(QMainWindow):
         self._announcementsFetched.connect(self._on_announcements_fetched)
         self._ui_settled = False                # заставка и каскад закончились
         self._pending_announcements = None      # пришли раньше — ждут _on_ui_settled
+        self._announcement_cache = {}
+        self._announcement_items = None
+        self._seen_announcement_ids = set()
+        self._announcement_fetch_running = False
+        self._prefer_announcement_mirror = False
+        self._announcement_timer = QTimer(self)
+        self._announcement_timer.setInterval(ANNOUNCEMENTS_INTERVAL_MS)
+        self._announcement_timer.timeout.connect(self._fetch_announcements)
         self._start_update_autocheck()
 
     def save_config(self) -> None:
@@ -148,16 +157,30 @@ class MainWindow(QMainWindow):
                 pass
 
     def start_announcements_fetch(self) -> None:
-        """Объявления и исправления автора — в фоне при запуске
-        (core/announcements.py, core/repairs.py)."""
-        import threading
+        self._fetch_announcements(include_repairs=True)
+        self._announcement_timer.start()
+
+    def _fetch_announcements(self, *, include_repairs: bool = False) -> None:
         from core import announcements, repairs
 
-        # Номера уже полученных файлов: старее не принимаются (core/announcements.py)
+        if self._announcement_fetch_running:
+            return
+        self._announcement_fetch_running = True
         seen_items, seen_fixes = self._seen_serial("announcements"), self._seen_serial("repairs")
+        prefer_mirror = self._prefer_announcement_mirror
+        self._prefer_announcement_mirror = not prefer_mirror
 
         def _worker() -> None:
-            self._announcementsFetched.emit((announcements.fetch(seen_items), repairs.fetch(seen_fixes)))
+            got_items, got_fixes = None, None
+            try:
+                got_items = announcements.fetch(seen_items, prefer_mirror=prefer_mirror,
+                                                cache=self._announcement_cache)
+                if include_repairs:
+                    got_fixes = repairs.fetch(seen_fixes)
+            except Exception:
+                log.exception("Ошибка проверки объявлений")
+            finally:
+                self._announcementsFetched.emit((got_items, got_fixes))
         threading.Thread(target=_worker, daemon=True, name="announcements").start()
 
     def _seen_serial(self, section: str) -> int:
@@ -167,6 +190,7 @@ class MainWindow(QMainWindow):
     def _on_announcements_fetched(self, result) -> None:
         from core import announcements, repairs
         from core.version import GUI_VERSION
+        self._announcement_fetch_running = False
         got_items, got_fixes = result
         changed = False
         for section, got in (("announcements", got_items), ("repairs", got_fixes)):
@@ -175,15 +199,25 @@ class MainWindow(QMainWindow):
                 changed = True
         if changed:
             self.save_config()
-        items = got_items[1] if got_items else None
-        fixes = got_fixes[1] if got_fixes else None
+        items = got_items[1] if got_items is not None else self._announcement_items
+        items_changed = items != self._announcement_items
+        self._announcement_items = items
         dismissed = set(self.config.get("announcements", {}).get("dismissed", []))
         shown = announcements.relevant(items, GUI_VERSION, dismissed) if items else []
-        done = set(self.config.get("repairs", {}).get("done", []))
-        beta = self.config.get("updater", {}).get("beta", False) is True
-        shown_fixes = repairs.relevant(fixes, GUI_VERSION, done, beta) if fixes else []
-        if not shown and not shown_fixes:
+        ids = {item["id"] for item in shown}
+        if ids - self._seen_announcement_ids and self.isVisible() and not self.isActiveWindow():
+            QApplication.alert(self)
+        self._seen_announcement_ids.update(ids)
+
+        shown_fixes = None
+        if got_fixes is not None:
+            done = set(self.config.get("repairs", {}).get("done", []))
+            beta = self.config.get("updater", {}).get("beta", False) is True
+            shown_fixes = repairs.relevant(got_fixes[1], GUI_VERSION, done, beta)
+        if not items_changed and shown_fixes is None:
             return
+        if shown_fixes is None and self._pending_announcements is not None:
+            shown_fixes = self._pending_announcements[1]
         shown = (shown, shown_fixes)
         # Окно ещё не показано (запуск в трей) или идёт заставка — подождать,
         # пока блоки встанут на места; без анимаций ждать нечего
@@ -586,7 +620,7 @@ class MainWindow(QMainWindow):
                 release = get_latest_release(CORE_REPO, max_age=max_age)
                 releases["core"] = release
                 unknown |= release is None
-                if release and installed != release.get("tag_name", "").lstrip("vV"):
+                if release and installed != SUPPORTED_CORE_VERSIONS[0]:
                     has_update = True
         except Exception:
             unknown = True
@@ -605,6 +639,11 @@ class MainWindow(QMainWindow):
         except Exception:
             unknown = True
             log.exception("Автопроверка обновлений: ошибка при проверке TG Proxy")
+
+        try:
+            releases["core_versions"] = recent_core_versions()
+        except (OSError, ValueError):
+            log.info("Не удалось получить список версий Zapret с GitHub", exc_info=True)
 
         # Не проверилось и нового не нашлось — точку оставляем как есть: карточки
         # «Обновлений» тоже пропускают пустой ответ и показывают прошлый результат

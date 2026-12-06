@@ -395,8 +395,11 @@ class ServiceSession:
     def status(self, since: int = -1) -> dict:
         return self.request({"op": "status", "since": since})
 
-    def start_winws(self, args: list, files: list) -> dict:
-        return self.request({"op": "start", "args": args, "files": files})
+    def start_winws(self, args: list, files: list, *, zapret2: bool = False) -> dict:
+        request = {"op": "start", "args": args, "files": files}
+        if zapret2:
+            request["engine"] = "winws2"
+        return self.request(request)
 
     def stop_winws(self) -> dict:
         return self.request({"op": "stop"})
@@ -406,6 +409,9 @@ class ServiceSession:
         сверяет sha256 и ставит себе winws. Без UAC. Версия, что встала."""
         reply = self.request({"op": "engine-update", "tag": tag or ""}, timeout=300)
         return reply.get("engine_version") or ""
+
+    def rollback_engine(self, expected: str, previous: str) -> None:
+        self.request({"op": "engine-rollback", "expected": expected, "previous": previous})
 
     def update_app(self, exe: Path, payload: Path, wait: int = 90) -> None:
         """Попросить службу поставить обновление FlowZap: дождаться выхода
@@ -446,8 +452,13 @@ def service_request_from_cmd(cmd: list[str]) -> tuple[list, list]:
     args: list = []
     files: list = []
     index: dict[str, int] = {}
+    zapret2 = Path(cmd[0]).name.lower() == "winws2.exe"
     for arg in cmd[1:]:
         name, sep, value = arg.partition("=")
+        if zapret2 and name == "--lua-init" and value.startswith("@"):
+            # Служба берёт собственный проверенный Lua-файл по имени.
+            args.append(f"--lua-init={Path(value[1:]).name}")
+            continue
         prefix, target = "", value
         if value.startswith("@"):
             prefix, target = "@", value[1:]

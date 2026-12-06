@@ -8,6 +8,10 @@ core/updates/zapret.py
 """
 import logging
 import io
+import json
+import re
+import urllib.error
+import urllib.request
 import shutil
 import threading
 import time
@@ -16,13 +20,73 @@ from pathlib import Path, PureWindowsPath
 from typing import Callable, Optional
 
 from core.system import winproc
-from core.updates.releases import download_asset, latest_asset, retry_without_dns, run_install, sourceforge_url
-from core.zapret.winws import WINWS_EXE, USER_LIST_FILES, ensure_user_lists, warmup_windivert
+from core.updates.releases import (
+    download_asset, github_headers, retry_without_dns, run_install, sourceforge_url, ssl_context,
+)
+from core.zapret.winws import (
+    WINWS_EXE, WINWS2_EXE, USER_LIST_FILES, build_winws_cmd, ensure_user_lists,
+    is_zapret2_version, warmup_windivert,
+)
 from core.updates import component_transaction as transaction
 
 logger = logging.getLogger(__name__)
 
 CORE_REPO = "Flowseal/zapret-discord-youtube"
+SUPPORTED_CORE_VERSIONS = ("2.0.0", "1.10.4")  # резервный список без связи с GitHub
+_LUA_FILES = (
+    "blobs.lua", "zapret-lib.lua", "zapret-antidpi.lua", "quic-upgrade.lua",
+    "wssize-compensate.lua", "wssize-retry.lua",
+)
+
+
+def _release_for_version(repo: str, version: str) -> dict:
+    version = version.lstrip("vV")
+    if not _is_supported_core_version(version):
+        raise ValueError(f"Версия Zapret {version} пока не поддерживается")
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/releases/tags/{version}",
+        headers=github_headers(),
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15, context=ssl_context()) as response:
+            release = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        request = urllib.request.Request(request.full_url.rsplit("/", 1)[0] + f"/v{version}",
+                                         headers=github_headers())
+        with urllib.request.urlopen(request, timeout=15, context=ssl_context()) as response:
+            release = json.load(response)
+    if release.get("tag_name", "").lstrip("vV") != version or release.get("prerelease") or release.get("draft"):
+        raise ValueError("GitHub вернул неподходящий релиз Zapret")
+    return release
+
+
+def _is_supported_core_version(version: str) -> bool:
+    # Для других версий 2.x ещё не проверена совместимость движка и Lua.
+    return version == SUPPORTED_CORE_VERSIONS[0] or re.fullmatch(r"1\.10\.\d+", version) is not None
+
+
+def recent_core_versions() -> tuple[str, ...]:
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{CORE_REPO}/releases?per_page=30",
+        headers=github_headers(),
+    )
+    with urllib.request.urlopen(request, timeout=8, context=ssl_context()) as response:
+        releases = json.load(response)
+    if not isinstance(releases, list):
+        raise ValueError("GitHub вернул некорректный список релизов Zapret")
+    versions = set()
+    for release in releases:
+        if not isinstance(release, dict) or release.get("prerelease") or release.get("draft"):
+            continue
+        version = str(release.get("tag_name", "")).lstrip("vV")
+        if not _is_supported_core_version(version):
+            continue
+        asset = find_zip_asset(release)
+        if asset and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", asset.get("digest") or ""):
+            versions.add(version)
+    return tuple(sorted(versions, key=lambda version: tuple(map(int, version.split("."))), reverse=True)[:5])
 
 # Зеркало на SourceForge — точная копия Flowseal/zapret-discord-youtube,
 # используется как молчаливый fallback, если GitHub недоступен из сети.
@@ -95,6 +159,7 @@ def _unload_windivert() -> None:
 
     # Убиваем все winws.exe — они держат хэндл на драйвер
     winproc.kill(WINWS_EXE)
+    winproc.kill(WINWS2_EXE)
     time.sleep(1)
 
     # Останавливаем и удаляем службу WinDivert (возможны оба имени)
@@ -124,7 +189,9 @@ def _merge_copy(src_dir: Path, dst_dir: Path) -> None:
             _merge_copy(item, dst_item)
         elif (item.name.lower().endswith("-user.txt")
               or (item.parent.name.lower() == "lists" and item.name.lower() in USER_LIST_FILES)
-              or (item.parent.name.lower() == "utils" and item.name.lower() == "game_filter.enabled")) and dst_item.exists():
+              or (item.parent.name.lower() == "utils" and item.name.lower() in (
+                  "game_filter.enabled", "youtube_ws.enabled"
+              ))) and dst_item.exists():
             logger.debug(f"Пропущен пользовательский файл: {item.name}")
         else:
             shutil.copy2(item, dst_item)
@@ -160,10 +227,14 @@ def _write_presets_manifest(src: Path, zapret_dir: Path) -> None:
     (zapret_dir / PRESETS_MANIFEST).write_text("\n".join(names) + "\n", encoding="utf-8")
 
 
-def _validate_payload(source: Path) -> None:
+def _validate_payload(source: Path, tag: str = "") -> None:
     """Проверяем сам релиз до объединения со старой установкой."""
-    required = ("bin/winws.exe", "bin/WinDivert.dll", "bin/WinDivert64.sys",
+    executable = WINWS2_EXE if is_zapret2_version(tag) else WINWS_EXE
+    required = (f"bin/{executable}", "bin/WinDivert.dll", "bin/WinDivert64.sys",
                 "bin/cygwin1.dll", "lists/list-general.txt", "lists/ipset-all.txt")
+    if executable == WINWS2_EXE:
+        required += tuple(f"lua/{name}" for name in _LUA_FILES)
+        required += ("general.bat",)
     for name in required:
         path = source / name
         if not path.is_file() or (not name.endswith(".txt") and path.stat().st_size == 0):
@@ -173,9 +244,9 @@ def _validate_payload(source: Path) -> None:
 
 
 def _install_archive(data: bytes, zapret_dir: Path, tag: str,
-                     log: Callable[[str], None], before_install=None) -> None:
+                     log: Callable[[str], None], before_install=None, *, validate=None) -> None:
     try:
-        _prepare_and_install(data, zapret_dir, tag, log, before_install)
+        _prepare_and_install(data, zapret_dir, tag, log, before_install, validate=validate)
     except Exception:
         # Ошибка распаковки/копирования не должна оставлять большой архив.
         # Журнал и резервную копию незавершённого отката не удаляем.
@@ -189,7 +260,7 @@ def _install_archive(data: bytes, zapret_dir: Path, tag: str,
 
 
 def _prepare_and_install(data: bytes, zapret_dir: Path, tag: str,
-                         log: Callable[[str], None], before_install=None) -> None:
+                         log: Callable[[str], None], before_install=None, *, validate=None) -> None:
     """До commit меняется только соседняя папка на том же диске."""
     _check_cancelled()
     recover_interrupted_update(zapret_dir)
@@ -208,7 +279,7 @@ def _prepare_and_install(data: bytes, zapret_dir: Path, tag: str,
         archive.extractall(raw)
     entries = list(raw.iterdir())
     source = entries[0] if len(entries) == 1 and entries[0].is_dir() else raw
-    _validate_payload(source)
+    _validate_payload(source, tag)
     _check_cancelled()
     # Копирование старой установки и замена защищены от обычного выхода.
     # Внутри нет загрузки из сети: ожидание ограничено локальными операциями.
@@ -231,10 +302,13 @@ def _prepare_and_install(data: bytes, zapret_dir: Path, tag: str,
         if any(not (candidate / "lists" / name).is_file() for name in USER_LIST_FILES):
             raise ValueError("Не удалось подготовить списки zapret — обновление не установлено")
         (candidate / "version.txt").write_text(tag, encoding="utf-8")
-        _validate_payload(candidate)
+        _validate_payload(candidate, tag)
         _check_cancelled()
         log("Устанавливаем zapret…")
-        transaction.commit(zapret_dir)
+        if validate is None:
+            transaction.commit(zapret_dir)
+        else:
+            transaction.commit(zapret_dir, validate=validate)
     transaction.cleanup_retired(zapret_dir)
 
 
@@ -244,6 +318,8 @@ def download_and_install_core(
     on_progress: Optional[Callable[[str], None]] = None,
     on_done: Optional[Callable[[bool, str], None]] = None,
     before_install: Optional[Callable[[], None]] = None,
+    *,
+    selected_version: str | None = None,
 ) -> None:
     """before_install — в фоновом потоке, когда архив уже скачан (например,
     остановить обход: он работает, пока идёт загрузка)."""
@@ -259,7 +335,19 @@ def download_and_install_core(
         from core.service import client as service_client
 
         _check_cancelled()
-        tag, asset = latest_asset(repo, find_zip_asset, "Архив zapret", log)
+        from core.zapret import runner
+
+        previous = get_installed_core_version(zapret_dir) or ""
+        version = selected_version or SUPPORTED_CORE_VERSIONS[0]
+        log("Проверяем обновления…")
+        release = retry_without_dns(lambda: _release_for_version(repo, version),
+                                    lambda error: isinstance(error, OSError))
+        tag, asset = release["tag_name"], find_zip_asset(release)
+        if not asset:
+            raise ValueError(f"В релизе Zapret {tag} нет ZIP-архива")
+        if is_zapret2_version(tag) and not (asset.get("digest") or "").startswith("sha256:"):
+            raise ValueError("В релизе Zapret 2 отсутствует контрольная сумма архива")
+        log("Скачивается…")
         done_word = "обновлён до" if get_installed_core_version(zapret_dir) else "установлен:"
         data = download_asset(
             asset,
@@ -267,8 +355,58 @@ def download_and_install_core(
             "зеркало SourceForge",
         )
 
-        _install_archive(data, zapret_dir, tag, log, before_install)
+        modern = is_zapret2_version(tag)
+        probe_required = modern or bool(previous)
+        previous_service = ""
+        if probe_required and service_client.service_installed():
+            status = service_client.session.status()
+            previous_service = status.get("engine_version") or ""
+            if (modern or is_zapret2_version(previous)) and "zapret2" not in (status.get("features") or []):
+                raise ValueError("Обновите фоновую службу FlowZap в настройках")
+
+        def verify_start() -> None:
+            _check_cancelled()
+            log("Проверяем запуск Zapret…")
+            binary = zapret_dir / "bin" / (WINWS2_EXE if modern else WINWS_EXE)
+            preset = zapret_dir / "general.bat"
+            built = build_winws_cmd(preset, binary)
+            if built is None:
+                raise ValueError("Не удалось прочитать штатный пресет Zapret")
+            runner.ensure_backend(binary.parent, allow_install=True)
+            if service_client.service_installed():
+                status = service_client.session.status()
+                if modern and "zapret2" not in (status.get("features") or []):
+                    raise ValueError("Обновите фоновую службу FlowZap в настройках")
+                current = status.get("engine_version") or ""
+                if current != tag:
+                    current = retry_without_dns(lambda: service_client.session.update_engine(tag),
+                                                lambda error: isinstance(error, service_client.ServiceError))
+                if current != tag:
+                    raise ValueError("Служба не подтвердила установку выбранной версии Zapret")
+                runner.forget_engine_sync()
+            process = runner.launch(*built)
+            try:
+                if not process.ready.wait(12) or process.wait(timeout=1.5) is not None:
+                    raise ValueError("Новый Zapret не запустился — установка отменена")
+                _check_cancelled()
+            finally:
+                process.terminate()
+
+        try:
+            _install_archive(data, zapret_dir, tag, log, before_install,
+                             validate=verify_start if probe_required else None)
+        except Exception:
+            runner.forget_engine_sync()
+            if previous_service:
+                try:
+                    if service_client.session.status().get("engine_version") == tag:
+                        service_client.session.rollback_engine(tag, previous_service)
+                except service_client.ServiceError:
+                    logger.exception("Не удалось восстановить движок службы из резервной копии")
+            raise
         log(f"✓ zapret {done_word} {tag}.")
+        if probe_required:
+            return f"zapret {done_word} {tag}"
 
         if _exit_requested.is_set():
             return f"zapret {done_word} {tag}"

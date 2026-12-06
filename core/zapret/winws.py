@@ -22,6 +22,21 @@ from core.system.winproc import CREATE_NO_WINDOW
 logger = logging.getLogger(__name__)
 
 WINWS_EXE = "winws.exe"
+WINWS2_EXE = "winws2.exe"
+
+
+def is_zapret2_version(tag: str) -> bool:
+    return tag.strip().lstrip("vV") == "2.0.0"
+
+
+def installed_executable(default: Path) -> Path:
+    if default.name.lower() not in (WINWS_EXE, WINWS2_EXE):
+        return default
+    try:
+        version = (default.parent.parent / "version.txt").read_text(encoding="utf-8")
+    except OSError:
+        return default
+    return default.with_name(WINWS2_EXE if is_zapret2_version(version) else WINWS_EXE)
 
 # Файлы, которые пресеты Flowseal указывают в аргументах. winws.exe падает,
 # если файл указан, но его нет, — создаём пустые.
@@ -121,7 +136,7 @@ def build_winws_cmd(bat_path: Path, winws_exe: Path) -> Optional[tuple[list[str]
     вызове — Game Filter мог поменяться. Пути из аргументов — к файлам в
     bin/ и lists/, в формате 8.3; при включённом Game Filter добавляются
     игровые списки FlowZap (см. add_game_lists)."""
-    args = parse_bat(bat_path)
+    args = parse_bat(bat_path, executable_name=winws_exe.name)
     if not args:
         return None
     zapret_dir = bat_path.parent
@@ -168,7 +183,7 @@ def warmup_windivert(winws_exe: Path) -> None:
     logger.info("Прогрев WinDivert...")
     try:
         proc = subprocess.Popen(
-            [str(winws_exe), "--wf-tcp=80"],
+            [str(winws_exe), "--wf-tcp-out=80" if winws_exe.name == WINWS2_EXE else "--wf-tcp=80"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
             creationflags=CREATE_NO_WINDOW,
         )

@@ -34,6 +34,7 @@ import datetime
 import logging
 import re
 import tomllib
+import urllib.error
 import urllib.request
 from typing import Callable, Optional, TypeVar
 
@@ -118,11 +119,33 @@ def _urls(path: str) -> tuple[str, ...]:
             f"https://gitlab.com/xx_firefly_xx/flowzap/-/raw/main/{path}")
 
 
-def _get(url: str) -> bytes:
+def _get(url: str, cache: dict[str, tuple[str, bytes]] | None = None) -> bytes:
     from core.updates.releases import ssl_context
-    req = urllib.request.Request(url, headers={"User-Agent": "FlowZap/1.0"})
-    with urllib.request.urlopen(req, timeout=10, context=ssl_context()) as r:
-        return r.read(256 * 1024)
+
+    headers = {"User-Agent": "FlowZap/1.0"}
+    cached = cache.get(url) if cache is not None else None
+    if cache is not None:
+        headers["Cache-Control"] = "no-cache"
+        if cached:
+            headers["If-None-Match"] = cached[0]
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=ssl_context()) as response:
+            data = response.read(256 * 1024 + 1)
+            if len(data) > 256 * 1024:
+                raise ValueError("Файл слишком большой")
+            if cache is not None:
+                etag = response.headers.get("ETag")
+                if etag:
+                    cache[url] = (etag, data)
+                else:
+                    cache.pop(url, None)
+            return data
+    except urllib.error.HTTPError as error:
+        if error.code == 304 and cached:
+            error.close()
+            return cached[1]
+        raise
 
 
 def serial(data: bytes) -> int:
@@ -135,15 +158,22 @@ def serial(data: bytes) -> int:
 
 
 def fetch_signed(name: str, parse: Callable[[bytes], T], what: str,
-                 min_serial: int = 0) -> Optional[tuple[int, T]]:
+                 min_serial: int = 0, *, prefer_mirror: bool = False,
+                 cache: dict[str, tuple[str, bytes]] | None = None) -> Optional[tuple[int, T]]:
     """Файл name из корня репозитория: GitHub, при неудаче GitLab. Берётся
     только с верной подписью автора (name + .sig), с номером не меньше
     min_serial (уже полученного раньше) и только если parse его разобрал;
     иначе пробуем следующий адрес. (номер, разобранное); None — не
     получилось нигде. what — как назвать файл в логе («Объявления», «Исправления»)."""
-    for data_url, sig_url in zip(_urls(name), _urls(name + signing.SIGNATURE_SUFFIX)):
+    sources = list(zip(_urls(name), _urls(name + signing.SIGNATURE_SUFFIX)))
+    if prefer_mirror:
+        sources.reverse()
+    for data_url, sig_url in sources:
         try:
-            data, sig = _get(data_url), _get(sig_url)
+            if cache is None:
+                data, sig = _get(data_url), _get(sig_url)
+            else:
+                data, sig = _get(data_url, cache), _get(sig_url, cache)
         except Exception as exc:
             logger.debug(f"{what}: {data_url} — {exc}")
             continue
@@ -151,6 +181,9 @@ def fetch_signed(name: str, parse: Callable[[bytes], T], what: str,
             signing.verify_file(data, name, sig)
         except signing.SignatureError as exc:
             # Подменённый файл — повод насторожиться, а не просто сбой сети
+            if cache is not None:
+                cache.pop(data_url, None)
+                cache.pop(sig_url, None)
             logger.warning(f"{what}: подпись не прошла проверку ({exc}) — {data_url}")
             continue
         number = serial(data)
@@ -168,8 +201,10 @@ def fetch_signed(name: str, parse: Callable[[bytes], T], what: str,
     return None
 
 
-def fetch(min_serial: int = 0) -> Optional[tuple[int, list[dict]]]:
+def fetch(min_serial: int = 0, *, prefer_mirror: bool = False,
+          cache: dict[str, tuple[str, bytes]] | None = None) -> Optional[tuple[int, list[dict]]]:
     """Скачать и проверить объявления: (номер файла, объявления). None — не
     удалось (нет файла, сеть, подпись не сошлась, файл старее min_serial);
     пустой список — файл есть, объявлений нет."""
-    return fetch_signed(FILE_NAME, parse, "Объявления", min_serial)
+    return fetch_signed(FILE_NAME, parse, "Объявления", min_serial,
+                        prefer_mirror=prefer_mirror, cache=cache)

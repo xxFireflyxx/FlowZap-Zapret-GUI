@@ -29,9 +29,8 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, Qt, Signal, QTimer, QPointF, QRectF, QSize
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QAbstractButton,
     QApplication,
     QSizePolicy,
     QWidget,
@@ -57,9 +56,14 @@ from core.system import winproc
 from core.version import GUI_VERSION
 from ui.widgets.controls import CircleBadge, FieldButton, StatusDot, Switch
 from ui.widgets.layout import Page
-from ui.widgets.popup import make_popup, show_popup_below
+from ui.widgets.popup import make_popup, open_options, show_popup_below
 from core.zapret.game_lists import GAMING_UPDATE_INTERVAL, update_gaming_lists
-from core.zapret.presets import GAME_FILTER_MODES, list_presets, read_game_filter, write_game_filter
+from core.zapret.presets import (
+    GAME_FILTER_MODES, list_presets, read_game_filter, write_game_filter,
+    YOUTUBE_WS_MODES, read_youtube_ws, write_youtube_ws,
+)
+from core.zapret.winws import installed_executable, is_zapret2_version
+from core.updates.zapret import get_installed_core_version
 from core.zapret.winws import GAME_LIST_DOMAINS
 from core.zapret.preset_checker import MAIN_SERVICES, PresetPingManager, PingStatus
 from core.zapret.manager import ServiceState
@@ -210,81 +214,6 @@ _STATUS_ORDER = {PingStatus.OK: 0, PingStatus.WARN: 1, PingStatus.FAIL: 2}
 # лучшего пресета, и в строках под ним. Хватает на «ЛУЧШИЙ» + самое длинное
 # имя Flowseal («general (FAKE TLS AUTO ALT3)»).
 _CHIPS_X = 420
-
-
-class _OptionItem(QAbstractButton):
-    """Пункт всплывающего списка: название + пояснение под ним, выбранный подсвечен."""
-
-    def __init__(self, title: str, description: str = "", selected: bool = False,
-                 dot: str | None = None, parent=None) -> None:
-        super().__init__(parent)
-        self.setText(title)
-        self._desc = description
-        self._selected = selected
-        self._dot = dot
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(50 if description else 34)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-    def enterEvent(self, event) -> None:
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self.update()
-        super().leaveEvent(event)
-
-    def paintEvent(self, _event) -> None:
-        pal, t = theme.palette, theme.typography
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        if self._selected or self.underMouse():
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(pal.accent_soft if self._selected else pal.bg_hover))
-            painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
-        title_rect_h = 26 if self._desc else self.height()
-        title_top = 5 if self._desc else 0
-        x = 10
-        if self._dot:
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(getattr(pal, self._dot, pal.text_muted)))
-            painter.drawEllipse(QRectF(x, title_top + title_rect_h / 2 - 4.5, 9, 9))
-            x += 19
-        font = QFont(t.family_ui)
-        font.setPixelSize(t.size_sm)
-        font.setWeight(QFont.DemiBold if self._selected else QFont.Normal)
-        painter.setFont(font)
-        painter.setPen(QColor(pal.text_primary))
-        painter.drawText(QRectF(x, title_top, self.width() - x - 8, title_rect_h),
-                         Qt.AlignVCenter | Qt.AlignLeft, self.text())
-        if self._desc:
-            small = QFont(t.family_ui)
-            small.setPixelSize(t.size_xs)
-            painter.setFont(small)
-            painter.setPen(QColor(pal.text_muted))
-            painter.drawText(QRectF(x, 27, self.width() - x - 8, 18), Qt.AlignVCenter | Qt.AlignLeft, self._desc)
-
-
-def _open_options(anchor: QWidget, options: list[tuple], current, on_pick, width: int,
-                  intro: str = "") -> None:
-    """Всплывающий список вариантов под anchor (или над ним, если снизу нет места).
-    options: [(key, title, description, dot)]; on_pick(key)."""
-    popup, layout = make_popup(anchor)
-    if intro:
-        hint = label(intro, role="hint", wrap=True)
-        hint.setContentsMargins(10, 6, 10, 6)
-        layout.addWidget(hint)
-    for key, title, desc, dot in options:
-        item = _OptionItem(title, desc, selected=(key == current), dot=dot)
-
-        def _clicked(_=False, k=key):
-            popup.close()
-            on_pick(k)
-
-        item.clicked.connect(_clicked)
-        layout.addWidget(item)
-    popup.setFixedWidth(width)
-    show_popup_below(popup, anchor)
 
 
 def _clear_layout(layout) -> None:
@@ -526,6 +455,9 @@ class PresetsPanel(QFrame):
         self.btn_game = button("Game Filter: выкл  ▾")
         self.btn_game.setToolTip("Обход для онлайн-игр")
         head.addWidget(self.btn_game)
+        self.btn_youtube_ws = button("YouTube WS  ▾")
+        self.btn_youtube_ws.hide()
+        head.addWidget(self.btn_youtube_ws)
         outer.addLayout(head)
 
         # Полоса проверки: место под неё есть всегда — появление ничего не сдвигает
@@ -1064,6 +996,7 @@ class DashboardTab(QWidget):
         self._presets_panel.presetSelected.connect(self._on_preset_selected)
         self._presets_panel.btn_check.clicked.connect(lambda: self._on_refresh_ping())
         self._presets_panel.btn_game.clicked.connect(self._open_game_filter_menu)
+        self._presets_panel.btn_youtube_ws.clicked.connect(self._open_youtube_ws_menu)
         page.body.addWidget(self._presets_panel)
 
         # Старые имена — их использует логика ниже (прогрев, проверка, автозапуск).
@@ -1090,19 +1023,23 @@ class DashboardTab(QWidget):
             else box.totalSizeHint().height()
 
     def show_announcements(self, items: list[dict], animate: bool = False,
-                           repairs: list[dict] = ()) -> None:
+                           repairs: list[dict] | None = None) -> None:
         """Показать объявления и исправления (уже отобранные под эту версию)
         вместо прежних; исправления — первыми. animate — плитки плавно
         съезжают вниз, в открывшееся место всплывают плашки (как блоки при
         запуске окна)."""
         for bar in self._announce_bars():
+            if repairs is None and bar.property("aid").startswith(self.REPAIR_PREFIX):
+                continue
             self._announce_box.removeWidget(bar)
             bar.deleteLater()
-        self._repairs = {f"{self.REPAIR_PREFIX}{r['id']}": r for r in repairs}
-        self._repair_failed.clear()
-        items = [self._repair_bar_item(r) for r in repairs] + list(items)
+        if repairs is not None:
+            self._repairs = {f"{self.REPAIR_PREFIX}{r['id']}": r for r in repairs}
+            self._repair_failed.clear()
+            items = [self._repair_bar_item(r) for r in repairs] + items
         if not items:
-            self._announce_holder.hide()
+            if not self._announce_bars():
+                self._announce_holder.hide()
             return
         bars = []
         for item in items:
@@ -1366,7 +1303,7 @@ class DashboardTab(QWidget):
 
     def _open_game_filter_menu(self) -> None:
         current = self._game_filter_mode if self._game_filter_enabled else "off"
-        _open_options(
+        open_options(
             self._presets_panel.btn_game,
             [(k, t, d, None) for k, t, d in self._GAME_FILTER_OPTIONS],
             current, self._on_game_filter_pick, width=300,
@@ -1385,9 +1322,36 @@ class DashboardTab(QWidget):
             self._game_filter_mode = key
         self._apply_game_filter_state()
 
+    def _refresh_youtube_ws(self) -> None:
+        modern = is_zapret2_version(get_installed_core_version(self._zapret_dir) or "")
+        control = self._presets_panel.btn_youtube_ws
+        control.setVisible(modern)
+        if modern:
+            mode = read_youtube_ws(self._zapret_dir)
+            control.setText(f"YouTube WS: {mode if mode != 'disabled' else 'выкл'}  ▾")
+
+    def _open_youtube_ws_menu(self) -> None:
+        choices = [(mode, "Выключено" if mode == "disabled" else mode, "", None)
+                   for mode in YOUTUBE_WS_MODES]
+        open_options(self._presets_panel.btn_youtube_ws, choices, read_youtube_ws(self._zapret_dir),
+                      self._on_youtube_ws_pick, width=220)
+
+    def _on_youtube_ws_pick(self, mode: str) -> None:
+        if self._installing_core or self._checking or mode == read_youtube_ws(self._zapret_dir):
+            return
+        try:
+            write_youtube_ws(self._zapret_dir, mode)
+        except OSError:
+            log.exception("Не удалось сохранить режим YouTube WS")
+            self._set_message("Не удалось сохранить YouTube WS", "error")
+            return
+        self._refresh_youtube_ws()
+        self._restart_for_game_filter()
+
     # ── Пресеты и пинг ──────────────────────────────
 
     def _load_presets(self) -> None:
+        self._refresh_youtube_ws()
         presets = list_presets(self._zapret_dir)
         self._ping_mgr.load_cached()
         self._preset_menu.set_presets(presets)
@@ -1443,6 +1407,7 @@ class DashboardTab(QWidget):
         # Game Filter перечитывается для каждого пресета — сменить его посреди
         # проверки значит проверить часть пресетов с другим режимом
         self._presets_panel.btn_game.setEnabled(False)
+        self._presets_panel.btn_youtube_ws.setEnabled(False)
         # Ручной тест можно прервать кнопкой «Запустить» (см. _on_toggle);
         # автоматический (сразу после установки Core) — нет, ждём до конца.
         self._btn_toggle.setEnabled(not auto)
@@ -1468,6 +1433,7 @@ class DashboardTab(QWidget):
         self._btn_refresh.setEnabled(not self._installing_core)
         self._btn_toggle.setEnabled(not self._installing_core)
         self._presets_panel.btn_game.setEnabled(True)
+        self._presets_panel.btn_youtube_ws.setEnabled(True)
         self._set_message(msg, None if ok else "error")
         self._preset_menu.render()
         self._refresh_zapret_tile()
@@ -1669,7 +1635,7 @@ class DashboardTab(QWidget):
     def _refresh_game_lists(self, on_done=None) -> None:
         """Игровые списки нужны только Game Filter: выключен — не качаем
         (~750 КБ и разбор 18 тыс. строк раз в 6 ч впустую)."""
-        if self._game_filter_enabled and (self._zapret_dir / "bin" / "winws.exe").exists():
+        if self._game_filter_enabled and installed_executable(self._zapret_dir / "bin" / "winws.exe").exists():
             update_gaming_lists(self._zapret_dir / "lists", on_done=on_done)
         elif on_done:
             on_done(False, "")
@@ -1766,7 +1732,7 @@ class DashboardTab(QWidget):
         for i, p in enumerate(pairs):
             ips = " · ".join(x for x in (p.get("ipv4_main") or p.get("main", ""), p.get("ipv4_backup") or p.get("backup", "")) if x)
             options.append((i, p.get("name") or ips, ips, None))
-        _open_options(self._dns_field, options, 0, self._on_dns_pair_pick, width=self._dns_field.width())
+        open_options(self._dns_field, options, 0, self._on_dns_pair_pick, width=self._dns_field.width())
 
     def _on_dns_pair_pick(self, index: int) -> None:
         pairs = self._config.get("dns", {}).get("pairs", [])
@@ -2327,10 +2293,23 @@ class DashboardTab(QWidget):
             log.info(f"Фоновая служба на месте — запускаю обход снова: {Path(resume_bat).stem}")
             self.manager.start_async(bat_path=resume_bat)
 
-    def on_core_updated(self) -> None:
-        """Вызывается UpdatesTab после успешного обновления Core — перечитать пресеты."""
+    def on_core_updated(self, previous: str = "") -> None:
+        modern = is_zapret2_version(get_installed_core_version(self._zapret_dir) or "")
+        changed = bool(previous) and is_zapret2_version(previous) != modern
+        if changed:
+            config = self._config.setdefault("zapret", {})
+            choices = config.get("presets_by_generation")
+            if not isinstance(choices, dict):
+                choices = config["presets_by_generation"] = {}
+            old_key, new_key = ("1", "2") if modern else ("2", "1")
+            choices[old_key] = config.get("last_preset", "")
+            config["last_preset"] = choices.get(new_key, "")
+            if self._save_config_fn:
+                self._save_config_fn()
         self._load_presets()
         self._refresh_game_lists()
+        if modern and (changed or not previous):
+            self._on_refresh_ping(auto=True)
 
     def set_component_updating(self, component: str, busy: bool) -> None:
         """«Обновления» ставят zapret («core») или Telegram Proxy («tg»): тумблер

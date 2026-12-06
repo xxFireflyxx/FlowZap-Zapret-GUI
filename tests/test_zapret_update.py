@@ -104,6 +104,17 @@ class ZapretUpdateTests(unittest.TestCase):
         self.install()
         self.assertEqual((self.target / "version.txt").read_bytes(), b"v2")
 
+    def test_failed_probe_restores_previous_installation(self):
+        previous = snapshot(self.target)
+
+        def reject():
+            self.assertEqual((self.target / "version.txt").read_text(), "new")
+            raise ValueError("Запуск движка не подтвердился")
+
+        with self.assertRaisesRegex(ValueError, "Запуск движка"):
+            updater._install_archive(archive(), self.target, "new", lambda _message: None, validate=reject)
+        self.assertEqual(snapshot(self.target), previous)
+
     def test_bad_payload_does_not_stop_or_modify_current(self):
         for payload in (archive({"README.md": b"nothing"}), b"not zip",
                         archive({**{n: b"" for n in REQUIRED}, "test.bat": b"x"})):

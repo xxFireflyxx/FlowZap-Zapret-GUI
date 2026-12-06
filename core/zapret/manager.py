@@ -26,7 +26,7 @@ from core.service import client as service_client
 from core.system import winproc
 from core.zapret.runner import WinwsHandle
 from core.service.client import ServiceError
-from core.zapret.winws import WINWS_EXE, build_winws_cmd, warmup_windivert
+from core.zapret.winws import WINWS_EXE, build_winws_cmd, installed_executable, warmup_windivert
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class ServiceManager:
         on_state_change: Optional[Callable[[ServiceState], None]] = None,
     ) -> None:
         self.name       = name
-        self.executable = Path(executable)
+        self._default_executable = Path(executable)
         self.on_log     = on_log or (lambda msg: None)
         self.on_state_change = on_state_change or (lambda state: None)
 
@@ -72,6 +72,10 @@ class ServiceManager:
         self._ops = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"{name}-ops")
 
     # ── Свойства ──────────────────────────────
+
+    @property
+    def executable(self) -> Path:
+        return installed_executable(self._default_executable)
 
     @property
     def state(self) -> ServiceState:

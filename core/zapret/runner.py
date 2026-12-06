@@ -27,7 +27,7 @@ from typing import Callable, Optional
 from core.service import client as service_client
 from core.system import winproc
 from core.service.client import ServiceError
-from core.zapret.winws import WINWS_EXE
+from core.zapret.winws import WINWS_EXE, WINWS2_EXE, is_zapret2_version
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ class _DirectHandle(WinwsHandle):
     def __init__(self, cmd: list[str], cwd: Path, on_line) -> None:
         super().__init__(on_line)
         winproc.kill(WINWS_EXE)             # WinDivert — один перехват на компьютер
+        winproc.kill(WINWS2_EXE)
         _enable_tcp_timestamps()
         si = subprocess.STARTUPINFO()
         si.dwFlags = subprocess.STARTF_USESHOWWINDOW
@@ -134,10 +135,19 @@ def sync_engine(engine_dir: Path) -> None:
     local = _local_core_version(engine_dir)
     if local and local == _synced_version:
         return
-    current = service_client.session.status().get("engine_version") or ""
+    status = service_client.session.status()
+    current = status.get("engine_version") or ""
     if current and (current == local or not local):
         _synced_version = current
         return
+    if local and current and "zapret2" in (status.get("features") or []):
+        try:
+            service_client.session.rollback_engine(current, local)
+        except ServiceError:
+            pass
+        else:
+            _synced_version = local
+            return
     logger.info(f"Служба: winws {current or 'нет'} → zapret {local or 'последний'}, обновляю…")
     try:
         from core.dns.manager import retry_without_dns    # dns.manager импортирует runner
@@ -148,6 +158,10 @@ def sync_engine(engine_dir: Path) -> None:
         # Неудачная попытка не подтверждает соответствие версий. Следующий
         # запуск снова спросит службу и попробует синхронизацию.
         _synced_version = None
+        local_is_zapret2 = is_zapret2_version(local)
+        current_is_zapret2 = is_zapret2_version(current)
+        if local_is_zapret2 != current_is_zapret2:
+            raise ServiceError(f"Служба не смогла установить нужное поколение Zapret: {e}") from e
         if not current:
             raise ServiceError(f"В фоновой службе нет winws, а скачать его не вышло: {e}") from e
         logger.warning(f"Служба: не удалось обновить winws ({e}) — работаю с zapret {current}")
@@ -167,9 +181,15 @@ class _ServiceHandle(WinwsHandle):
 
     def __init__(self, cmd: list[str], on_line) -> None:
         super().__init__(on_line)
-        sync_engine(Path(cmd[0]).parent)
+        executable = Path(cmd[0])
+        zapret2 = executable.name.lower() == "winws2.exe"
+        if zapret2 and "zapret2" not in (service_client.session.status().get("features") or []):
+            raise ServiceError("Для Zapret 2 обновите фоновую службу FlowZap в настройках")
+        sync_engine(executable.parent)
         args, files = service_client.service_request_from_cmd(cmd)
-        status = service_client.session.start_winws(args, files)
+        status = service_client.session.start_winws(args, files, zapret2=True) if zapret2 else (
+            service_client.session.start_winws(args, files)
+        )
         self.pid = status.get("pid")
         self._seq = status.get("seq", 0) - 1     # строку «winws запущен» тоже показать
         self._stopping = False
@@ -263,6 +283,7 @@ def stop_all() -> None:
             logger.warning(f"Служба: {e}")
     else:
         winproc.kill(WINWS_EXE)
+        winproc.kill(WINWS2_EXE)
 
 
 _timestamps_done = False

@@ -22,13 +22,13 @@ logger = logging.getLogger(__name__)
 # Регулярка: ищем строку с winws.exe — учитываем %BIN%, кавычки, /min, /max и т.п.
 # Формат: start "..." [/min|/max|...] ["%BIN%winws.exe" | "...winws.exe" | winws.exe]
 _WINWS_RE = re.compile(
-    r'start\s+"[^"]*"\s+(?:/\w+\s+)*(?:"[^"]*winws(?:\.exe)?"|[^\s"]*winws(?:\.exe)?)\s+(.*)',
+    r'start\s+"[^"]*"\s+(?:/\w+\s+)*(?P<exe>"[^"]*winws2?(?:\.exe)?"|[^\s"]*winws2?(?:\.exe)?)\s+(?P<args>.*)',
     re.IGNORECASE,
 )
 
 # Запасная регулярка: просто winws.exe где-то на строке (без start)
 _WINWS_FALLBACK_RE = re.compile(
-    r'winws(?:\.exe)?\s+(.*)',
+    r'(?P<exe>winws2?(?:\.exe)?)\s+(?P<args>.*)',
     re.IGNORECASE,
 )
 
@@ -42,6 +42,62 @@ GAME_FILTER_OFF = "12"  # «пустой» порт, которым service.bat 
 GAME_FILTER_MODES = ("all", "tcp", "udp")
 _GAME_RANGE_DEFAULT = "1024-65535"
 _PORT_ITEM_RE = re.compile(r"([1-9]\d{0,4})(?:-([1-9]\d{0,4}))?")
+
+
+YOUTUBE_WS_DEFAULT = "ws-disorder"
+_YOUTUBE_WS_ACTIONS = {
+    "disabled": "",
+    "ws-fake": (
+        "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 "
+        "--lua-desync=multidisorder:pos=1,midsld:ip_id=zero"
+    ),
+    "ws-disorder": "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero",
+    "ws-disorder2": "--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero",
+}
+YOUTUBE_WS_MODES = tuple(_YOUTUBE_WS_ACTIONS)
+
+
+def read_youtube_ws(bat_dir: Path) -> str:
+    path = bat_dir / "utils" / "youtube_ws.enabled"
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except FileNotFoundError:
+        return YOUTUBE_WS_DEFAULT
+    except OSError:
+        return "disabled"
+    mode = "disabled"
+    for line in lines:
+        if line.lower().startswith("mode="):
+            mode = line[5:].lower()
+    return mode if mode in YOUTUBE_WS_MODES else "disabled"
+
+
+def write_youtube_ws(bat_dir: Path, mode: str) -> None:
+    if mode not in YOUTUBE_WS_MODES:
+        raise ValueError(f"Неизвестный режим YouTube WS: {mode}")
+    path = bat_dir / "utils" / "youtube_ws.enabled"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"mode={mode}\n", encoding="utf-8")
+
+
+def _youtube_ws_args(bat_dir: Path) -> tuple[str, str]:
+    mode = read_youtube_ws(bat_dir)
+    actions = _YOUTUBE_WS_ACTIONS[mode]
+    if not actions:
+        return "", ""
+    options = (
+        '--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@"%LUA%wssize-compensate.lua" '
+        '--lua-init=@"%LUA%wssize-retry.lua"'
+    )
+    if mode == "ws-fake":
+        options += " --blob=gz:0x00000000"
+    profile = (
+        "--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com "
+        "--payload=all --in-range=-s1 --lua-desync=wssize_first_retry "
+        "--lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 "
+        f"--payload=tls_client_hello {actions} --new"
+    )
+    return options, profile
 
 
 def _game_filter_file(bat_dir: Path) -> Path:
@@ -114,7 +170,7 @@ def _cut_command_tail(line: str) -> str:
     return line
 
 
-def parse_bat(bat_path: Path) -> Optional[list[str]]:
+def parse_bat(bat_path: Path, *, executable_name: str | None = None) -> Optional[list[str]]:
     """
     Распарсить .bat файл и вернуть список аргументов для winws.exe.
     Возвращает None если winws.exe не найден в файле.
@@ -135,19 +191,32 @@ def parse_bat(bat_path: Path) -> Optional[list[str]]:
     if not match:
         return None
 
-    args_raw = _cut_command_tail(match.group(1)).strip()
+    if executable_name is not None:
+        source_engine = match.group("exe").strip('"').lower().removesuffix(".exe")
+        wanted_engine = executable_name.lower().removesuffix(".exe")
+        if wanted_engine in ("winws", "winws2") and not source_engine.endswith(wanted_engine):
+            return None
+
+    args_raw = _cut_command_tail(match.group("args")).strip()
 
     # Папки рядом с .bat файлом
     bat_dir   = bat_path.parent
     bin_dir   = bat_dir / "bin"
     lists_dir = bat_dir / "lists"
 
-    # Подставляем реальные пути вместо %BIN% и %LISTS%
+    if re.search(r"%YoutubeWS(?:Options|Profile)%", args_raw, re.IGNORECASE):
+        options, profile = _youtube_ws_args(bat_dir)
+        args_raw = re.sub(r"%YoutubeWSOptions%", lambda _: options, args_raw, flags=re.IGNORECASE)
+        args_raw = re.sub(r"%YoutubeWSProfile%", lambda _: profile, args_raw, flags=re.IGNORECASE)
+
+    # Подставляем пути к файлам пресета.
     # Используем lambda чтобы избежать интерпретации \ как regex escape
     bin_str   = str(bin_dir) + "\\"
     lists_str = str(lists_dir) + "\\"
     args_raw = re.sub(r'%BIN%',   lambda m: bin_str,   args_raw, flags=re.IGNORECASE)
     args_raw = re.sub(r'%LISTS%', lambda m: lists_str, args_raw, flags=re.IGNORECASE)
+    lua_str = str(bat_dir / "lua") + "\\"
+    args_raw = re.sub(r"%LUA%", lambda _: lua_str, args_raw, flags=re.IGNORECASE)
 
     # Читаем игровой фильтр и подставляем реальные значения
     game_tcp, game_udp = game_filter_ports(bat_dir)

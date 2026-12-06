@@ -16,13 +16,17 @@ import re
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QTimer, QUrl
+from PySide6.QtCore import QSize, Qt, Signal, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
     QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
     QVBoxLayout,
     QWidget,
 )
@@ -30,12 +34,16 @@ from PySide6.QtWidgets import (
 from ui.widgets.base import Glyph, button, label, restyle, set_tone
 from ui.widgets.controls import CircleBadge, Switch
 from ui.widgets.layout import Page
+from ui.widgets.popup import open_options
 from core.updates.app import find_exe_asset, download_and_install_exe
 from core.updates.releases import FLOWZAP_REPO, version_key, check_release_async
 from core.tgproxy.manager import is_installed
 from core.updates.tgproxy import TG_PROXY_REPO, download_and_install_tg_proxy, get_installed_tg_proxy_version
 from core.updates.tgproxy import is_installing as tg_installing
-from core.updates.zapret import CORE_REPO, download_and_install_core, get_installed_core_version
+from core.updates.zapret import (
+    CORE_REPO, SUPPORTED_CORE_VERSIONS, download_and_install_core, get_installed_core_version,
+)
+from core.zapret.winws import is_zapret2_version
 from core.updates.zapret import is_installing as core_installing
 from core.version import GUI_VERSION
 
@@ -78,6 +86,30 @@ def _release_notes(body: str, max_lines: int = 6) -> str:
     return "\n".join(shown)
 
 
+class _CoreButton(QPushButton):
+    """Ширина по самой длинной подписи с учётом текущей темы Qt."""
+
+    def __init__(self, text: str, captions: tuple[str, ...], variant: str | None = None):
+        super().__init__(text)
+        self._captions = captions
+        self.setCursor(Qt.PointingHandCursor)
+        if variant:
+            self.setProperty("variant", variant)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self):
+        self.ensurePolished()
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        metrics = option.fontMetrics
+        option.text = max(self._captions, key=metrics.horizontalAdvance)
+        contents = QSize(metrics.horizontalAdvance(option.text), metrics.height())
+        return self.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, option, contents, self)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+
 class _UpdateCard(QFrame):
     """Строка-карточка компонента. У всех трёх один скелет: значок, название и
     версия, статус (текстом и цветом), одна кнопка справа — «Проверить», а когда
@@ -86,7 +118,8 @@ class _UpdateCard(QFrame):
 
     _TONES = {"muted": "muted", "secondary": None, "ok": "success", "warn": "warning", "error": "error"}
 
-    def __init__(self, title: str, description: str, glyph: str, parent=None) -> None:
+    def __init__(self, title: str, description: str, glyph: str, parent=None,
+                 *, action_captions: tuple[str, ...] = ()) -> None:
         super().__init__(parent)
         self.setObjectName("tile")
         self.setProperty("active", False)
@@ -98,8 +131,12 @@ class _UpdateCard(QFrame):
         self.version_label = label("", role="pill")
         self.status_label = label(description, role="muted", wrap=True)
 
-        self.btn_check = button("Проверить")
-        self.btn_update = button("Обновить", variant="primary")
+        if action_captions:
+            self.btn_check = _CoreButton("Проверить", action_captions)
+            self.btn_update = _CoreButton("Обновить", action_captions, variant="primary")
+        else:
+            self.btn_check = button("Проверить")
+            self.btn_update = button("Обновить", variant="primary")
         for b in (self.btn_check, self.btn_update):
             b.setMinimumWidth(130)
             b.setMinimumHeight(40)
@@ -122,6 +159,7 @@ class _UpdateCard(QFrame):
         head.addLayout(text, stretch=1)
         head.addWidget(self.btn_check, alignment=Qt.AlignVCenter)
         head.addWidget(self.btn_update, alignment=Qt.AlignVCenter)
+        self.action_row = head
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)          # стадии без процентов — «бегущая» полоса
@@ -235,10 +273,22 @@ class UpdatesTab(QWidget):
         self._tg_dir = app_dir / "tgproxy"
 
         self._core_resume_bat = None      # пресет, который вернуть после обновления Core
+        self._core_previous_version = ""
         self._tg_resume = False           # вернуть ли TG Proxy после обновления
 
         self._gui = _UpdateCard("FlowZap", "Это приложение", Glyph.MONITOR)
-        self._core = _UpdateCard("zapret Core", "Движок обхода и пресеты от Flowseal", Glyph.SHIELD)
+        core_captions = ("Проверить", "Проверка…", "Обновить", "Обновляю…", "Установить",
+                         "Устанавливаю…", *(f"Установить {v}" for v in SUPPORTED_CORE_VERSIONS))
+        self._core = _UpdateCard("zapret Core", "Движок обхода и пресеты от Flowseal", Glyph.SHIELD,
+                                 action_captions=core_captions)
+        self._selected_core_version = SUPPORTED_CORE_VERSIONS[0]
+        self._available_core_versions = SUPPORTED_CORE_VERSIONS
+        latest_caption = "Последняя совместимая  ▾"
+        self._core_versions = _CoreButton(latest_caption,
+                                          (latest_caption, *(f"{v}  ▾" for v in SUPPORTED_CORE_VERSIONS)))
+        self._core.action_row.insertWidget(self._core.action_row.indexOf(self._core.btn_check),
+                                           self._core_versions, alignment=Qt.AlignVCenter)
+        self._core_versions.clicked.connect(self._open_core_versions)
         self._tg = _UpdateCard("Telegram Proxy", "Прокси для Telegram", Glyph.SEND)
         self._cards = {"gui": self._gui, "core": self._core, "tg": self._tg}
 
@@ -273,6 +323,7 @@ class UpdatesTab(QWidget):
 
         self._gui.set_version(f"v{GUI_VERSION}")
         self._refresh_installed()
+        self._sync_core_action()
 
     def _on_autocheck_toggled(self) -> None:
         enabled = self._sw_auto.isChecked()
@@ -287,6 +338,7 @@ class UpdatesTab(QWidget):
     def showEvent(self, event) -> None:
         # Core мог быть установлен с Dashboard — подтягиваем актуальные версии при показе вкладки.
         self._refresh_installed()
+        self._sync_core_action()
         super().showEvent(event)
 
     def _refresh_installed(self) -> None:
@@ -319,8 +371,11 @@ class UpdatesTab(QWidget):
     def apply_background_check(self, releases: dict) -> None:
         """Результаты фоновой проверки из MainWindow — в карточки. Пропускаем
         не полученные (нет сети) и карточки, где сейчас идёт проверка или загрузка."""
-        for block, release in releases.items():
-            card = self._cards[block]
+        versions = releases.get("core_versions")
+        if versions:
+            self._available_core_versions = versions
+        for block, card in self._cards.items():
+            release = releases.get(block)
             if not release or not card.btn_check.isEnabled() or not card.btn_update.isEnabled() and card.btn_update.isVisible():
                 continue
             if block == "core" and not self._core_installed_version() or block == "tg" and not self._tg_installed_version():
@@ -425,24 +480,49 @@ class UpdatesTab(QWidget):
     def _check_core(self) -> None:
         self._start_check("core", CORE_REPO)
 
+    def _open_core_versions(self) -> None:
+        latest = SUPPORTED_CORE_VERSIONS[0]
+        options = [(v, f"Последняя совместимая · {v}" if v == latest else v, "", None)
+                   for v in self._available_core_versions]
+        open_options(self._core_versions, options, self._selected_core_version,
+                     self._select_core_version, width=260)
+
+    def _select_core_version(self, version: str) -> None:
+        self._selected_core_version = version
+        title = "Последняя совместимая" if version == SUPPORTED_CORE_VERSIONS[0] else version
+        self._core_versions.setText(f"{title}  ▾")
+        self._sync_core_action()
+
+    def _sync_core_action(self, _index: int = 0) -> None:
+        c = self._core
+        installed = self._core_installed_version()
+        selected = self._selected_core_version
+        if selected is None or c.updating:
+            return
+        can_install = not _same_version(installed, selected)
+        c.set_update_enabled(can_install or not _same_version(installed, SUPPORTED_CORE_VERSIONS[0]))
+        c.btn_update.setEnabled(can_install)
+        c.set_action_text("Обновить" if selected == SUPPORTED_CORE_VERSIONS[0] and installed
+                          else f"Установить {selected}")
+
     def _apply_core_check(self, release) -> None:
         c = self._core
         c.set_checking(False)
         installed = self._core_installed_version()
+        self._sync_core_action()
         if not installed:
-            c.set_not_installed(_CORE_MISSING)
+            c.set_status(_CORE_MISSING)
             return
         if not release:
             c.set_status("Ошибка соединения. Попробуйте позже.", "error")
             return
-        tag = release.get("tag_name", "?")
-        if _same_version(installed, tag):
+        latest = SUPPORTED_CORE_VERSIONS[0]
+        if _same_version(installed, latest):
             c.set_status("✓ Актуальная версия", "ok")
-            return
-        c.set_status(f"Доступна версия {tag}", "warn")
-        c.set_action_text("Обновить")
-        c.set_update_enabled(True)
-        c.set_notes(release.get("body", ""), release.get("html_url", ""))
+        else:
+            c.set_status(f"Доступна версия {latest}", "warn")
+        if _same_version(latest, release.get("tag_name", "")):
+            c.set_notes(release.get("body", ""), release.get("html_url", ""))
 
     def _update_core(self) -> None:
         # Пинг-тест держит свой собственный winws.exe в обход ZapretManager —
@@ -463,17 +543,24 @@ class UpdatesTab(QWidget):
         # останавливаем, когда архив уже скачан (в фоновом потоке установки:
         # синхронная остановка здесь подвешивала окно), и после обновления
         # возвращаем тот же пресет.
+        selected = self._selected_core_version
+        installed = self._core_installed_version()
+        if not selected or _same_version(installed, selected):
+            return
+        self._core_previous_version = installed
         self._core_resume_bat = None
         stop = None
         if self._manager is not None and self._manager.is_running:
             self._core_resume_bat = self._manager.bat_path
             stop = self._manager.stop
         self._core.set_updating(True)
+        self._core_versions.setEnabled(False)
         self._core.set_status("Начинаем загрузку…", "muted")
         if self._dashboard is not None:
             self._dashboard.set_component_updating("core", True)
         download_and_install_core(
-            zapret_dir=self._dashboard.zapret_dir, repo=CORE_REPO, before_install=stop, **self._callbacks("core")
+            zapret_dir=self._dashboard.zapret_dir, repo=CORE_REPO, before_install=stop,
+            selected_version=selected, **self._callbacks("core")
         )
 
     def _on_core_done(self, ok: bool, message: str) -> None:
@@ -481,19 +568,29 @@ class UpdatesTab(QWidget):
             return
         c = self._core
         c.set_updating(False)
+        self._core_versions.setEnabled(True)
         if self._dashboard is not None:
             self._dashboard.set_component_updating("core", False)
         if ok:
             c.set_version(self._core_installed_version() or "не установлен")
             c.set_action_text("Обновить")
             c.set_update_enabled(False)
-            self._dashboard.on_core_updated()     # перечитать пресеты ДО возврата пресета
+            current = self._core_installed_version()
+            changed_generation = bool(self._core_previous_version) and (
+                is_zapret2_version(current) != is_zapret2_version(self._core_previous_version)
+            )
+            self._dashboard.on_core_updated(self._core_previous_version)
+            if changed_generation:
+                was_running, self._core_resume_bat = self._core_resume_bat, None
+                if was_running is not None and not is_zapret2_version(current):
+                    self._core_resume_bat = self._dashboard._get_current_bat()
         elif not self._core_installed_version():
             c.set_not_installed(_CORE_MISSING)
         else:
             c.set_update_enabled(True)
         # Пресет возвращаем и при ошибке: zapret работал до нажатия, пользователь не должен остаться без него.
         extra = self._resume_zapret()
+        self._sync_core_action()
         if ok:
             c.set_status(f"✓ {message}{extra}", "ok")
         else:

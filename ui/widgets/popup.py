@@ -6,9 +6,9 @@ ui/widgets/popup.py
 """
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
-    QAbstractButton, QApplication, QFrame, QHBoxLayout, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QFrame, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from ui.theme import deepen, theme
@@ -81,6 +81,81 @@ def show_popup_below(popup: QWidget, anchor: QWidget, gap: int = 6) -> None:
     x = min(x, bounds.right() - popup.width())
     popup.move(max(bounds.left(), x), y)
     popup.show()
+
+
+class _OptionItem(QAbstractButton):
+    """Пункт всплывающего списка: название + пояснение под ним, выбранный подсвечен."""
+
+    def __init__(self, title: str, description: str = "", selected: bool = False,
+                 dot: str | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.setText(title)
+        self._desc = description
+        self._selected = selected
+        self._dot = dot
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(50 if description else 34)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def enterEvent(self, event) -> None:
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        pal, t = theme.palette, theme.typography
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if self._selected or self.underMouse():
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(pal.accent_soft if self._selected else pal.bg_hover))
+            painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        title_rect_h = 26 if self._desc else self.height()
+        title_top = 5 if self._desc else 0
+        x = 10
+        if self._dot:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(getattr(pal, self._dot, pal.text_muted)))
+            painter.drawEllipse(QRectF(x, title_top + title_rect_h / 2 - 4.5, 9, 9))
+            x += 19
+        font = QFont(t.family_ui)
+        font.setPixelSize(t.size_sm)
+        font.setWeight(QFont.DemiBold if self._selected else QFont.Normal)
+        painter.setFont(font)
+        painter.setPen(QColor(pal.text_primary))
+        painter.drawText(QRectF(x, title_top, self.width() - x - 8, title_rect_h),
+                         Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        if self._desc:
+            small = QFont(t.family_ui)
+            small.setPixelSize(t.size_xs)
+            painter.setFont(small)
+            painter.setPen(QColor(pal.text_muted))
+            painter.drawText(QRectF(x, 27, self.width() - x - 8, 18), Qt.AlignVCenter | Qt.AlignLeft, self._desc)
+
+
+def open_options(anchor: QWidget, options: list[tuple], current, on_pick, width: int,
+                  intro: str = "") -> None:
+    """Всплывающий список вариантов под anchor (или над ним, если снизу нет места).
+    options: [(key, title, description, dot)]; on_pick(key)."""
+    popup, layout = make_popup(anchor)
+    if intro:
+        hint = label(intro, role="hint", wrap=True)
+        hint.setContentsMargins(10, 6, 10, 6)
+        layout.addWidget(hint)
+    for key, title, desc, dot in options:
+        item = _OptionItem(title, desc, selected=(key == current), dot=dot)
+
+        def _clicked(_=False, k=key):
+            popup.close()
+            on_pick(k)
+
+        item.clicked.connect(_clicked)
+        layout.addWidget(item)
+    popup.setFixedWidth(width)
+    show_popup_below(popup, anchor)
 
 
 class HelpIcon(QAbstractButton):
