@@ -176,7 +176,7 @@ FlowZap — приложение для Windows, которое возвраща
 
 ## 🛡️ Проверка безопасности
 
-Сборка **FlowZap 1.1.3** прошла проверку без срабатываний, в том числе у Kaspersky. Отчёты для `FlowZap.exe`: **[VirusTotal](https://www.virustotal.com/gui/file/b115df60b4e2063457161b656d63626229c402240ce68fd51800686909e80e80)** · **[Kaspersky OpenTIP](https://opentip.kaspersky.com/F52B366EE66F477E5999540EA405E5D96FAD2962B9E2B2741ADD528D61F9C08C/?tab=upload)**.
+Отчёты о проверке `FlowZap.exe` из релиза **FlowZap 1.2.0** доступны в **[VirusTotal](https://www.virustotal.com/gui/file/f52b366ee66f477e5999540ea405e5d96fad2962b9e2b2741add528d61f9c08c?nocache=1)** и **[Kaspersky OpenTIP](https://opentip.kaspersky.com/F52B366EE66F477E5999540EA405E5D96FAD2962B9E2B2741ADD528D61F9C08C/?tab=upload)**.
 
 О возможных ложных срабатываниях и драйвере WinDivert — [в FAQ](#antivirus).
 
@@ -229,7 +229,7 @@ Telegram пытается подключиться к прокси со стар
 
 <br>
 
-У сборки **FlowZap 1.1.3** на момент проверки срабатываний не было — [результаты VirusTotal](https://www.virustotal.com/gui/file/b115df60b4e2063457161b656d63626229c402240ce68fd51800686909e80e80). Если предупреждение всё же появилось, обратите внимание, на какой файл оно указывает:
+Если антивирус показал предупреждение, обратите внимание, на какой файл оно указывает. Результаты для `FlowZap.exe` из релиза **FlowZap 1.2.0** доступны в [отчёте VirusTotal](https://www.virustotal.com/gui/file/f52b366ee66f477e5999540ea405e5d96fad2962b9e2b2741add528d61f9c08c?nocache=1).
 
 - **Эвристика FlowZap.** Возможны ложные срабатывания: неподписанная программа, которая запускает службу и меняет сетевые настройки, иногда кажется антивирусу подозрительной. Результат может измениться после обновления антивирусных баз или повторной автоматической проверки, даже если раньше срабатываний не было. Проверка конкретной сборки доступна по ссылке выше.
 - **zapret.** Сам FlowZap драйверов не содержит — обход делает zapret от Flowseal, который FlowZap скачивает при первом запуске. В него входит драйвер WinDivert, и некоторые антивирусы относят его к «потенциально опасным инструментам» (например, `Not-a-virus:RiskTool…WinDivert`): он умеет перехватывать сетевой трафик, а для обхода это и нужно. Так антивирусы реагируют на zapret и без FlowZap.
@@ -324,7 +324,7 @@ FlowZap is a Windows app that brings back Discord and YouTube, connects Telegram
 
 If SmartScreen warns you, click **More info → Run anyway** — FlowZap has no paid code-signing certificate yet. On first launch it may appear twice: for FlowZap itself and for the background service.
 
-🛡️ **FlowZap 1.1.3** was checked with no detections, including by Kaspersky: [VirusTotal](https://www.virustotal.com/gui/file/b115df60b4e2063457161b656d63626229c402240ce68fd51800686909e80e80) · [Kaspersky OpenTIP](https://opentip.kaspersky.com/B115DF60B4E2063457161B656D63626229C402240CE68FD51800686909E80E80/results?tab=upload). See the [FAQ on possible false positives](#antivirus).
+🛡️ See the scan reports for `FlowZap.exe` from **FlowZap 1.2.0** on [VirusTotal](https://www.virustotal.com/gui/file/f52b366ee66f477e5999540ea405e5d96fad2962b9e2b2741add528d61f9c08c?nocache=1) and [Kaspersky OpenTIP](https://opentip.kaspersky.com/F52B366EE66F477E5999540EA405E5D96FAD2962B9E2B2741ADD528D61F9C08C/?tab=upload). See the [FAQ on possible false positives](#antivirus).
 
 **Requirements:** Windows 10 or 11 (64-bit).
 
