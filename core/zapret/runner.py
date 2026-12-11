@@ -18,6 +18,7 @@ ServiceManager (запуск обхода) и PresetPingManager (проверк�
 
 import collections
 import logging
+import re
 import subprocess
 import threading
 import time
@@ -81,16 +82,24 @@ class _DirectHandle(WinwsHandle):
         super().__init__(on_line)
         winproc.kill(WINWS_EXE)             # WinDivert — один перехват на компьютер
         winproc.kill(WINWS2_EXE)
-        _enable_tcp_timestamps()
         si = subprocess.STARTUPINFO()
         si.dwFlags = subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 0  # SW_HIDE
-        self._proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            cwd=str(cwd), creationflags=winproc.CREATE_NO_WINDOW, startupinfo=si,
-        )
-        self.pid = self._proc.pid
-        threading.Thread(target=self._read, daemon=True, name="winws-reader").start()
+        _acquire_timestamps()
+        try:
+            self._proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                cwd=str(cwd), creationflags=winproc.CREATE_NO_WINDOW, startupinfo=si,
+            )
+            self.pid = self._proc.pid
+            threading.Thread(target=self._read, daemon=True, name="winws-reader").start()
+        except Exception:
+            try:
+                if hasattr(self, "_proc"):
+                    self._proc.kill()
+            finally:
+                _release_timestamps()
+            raise
 
     def _read(self) -> None:
         try:
@@ -100,8 +109,11 @@ class _DirectHandle(WinwsHandle):
                     self._line(line)
         except Exception:
             pass
-        self.returncode = self._proc.wait()
-        self._done.set()
+        try:
+            self.returncode = self._proc.wait()
+        finally:
+            _release_timestamps()
+            self._done.set()
 
     def terminate(self) -> None:
         try:
@@ -111,7 +123,7 @@ class _DirectHandle(WinwsHandle):
             self._proc.kill()
         except Exception:
             pass
-        self._done.wait(3)
+        self._done.wait(12)
 
 
 def _local_core_version(engine_dir: Path) -> str:
@@ -286,17 +298,51 @@ def stop_all() -> None:
         winproc.kill(WINWS2_EXE)
 
 
-_timestamps_done = False
+# Предыдущий процесс может завершить чтение вывода уже после запуска нового.
+_timestamps_lock = threading.Lock()
+_timestamps_users = 0
+_original_timestamps: str | None = None
 
 
-def _enable_tcp_timestamps() -> None:
-    """TCP timestamps нужны WinDivert. В режиме службы это делает служба."""
-    global _timestamps_done
-    if _timestamps_done:
-        return
-    _timestamps_done = True
-    try:
-        subprocess.run([winproc.system_exe("netsh.exe"), "interface", "tcp", "set", "global", "timestamps=enabled"],
-                       capture_output=True, creationflags=winproc.CREATE_NO_WINDOW, timeout=5)
-    except Exception:
-        pass
+def _netsh_tcp(*args: str) -> bytes:
+    return subprocess.run(
+        [winproc.system_exe("netsh.exe"), "interface", "tcp", *args],
+        capture_output=True, creationflags=winproc.CREATE_NO_WINDOW, timeout=5, check=True,
+    ).stdout
+
+
+def _read_timestamps() -> str:
+    match = re.search(rb"(?im)^\s*set\s+global\s+[^\r\n]*?\btimestamps=(enabled|disabled|allowed|default)(?=\s|$)",
+                      _netsh_tcp("dump"))
+    if not match:
+        raise ValueError("Не удалось прочитать TCP Timestamps")
+    return match[1].decode("ascii").lower()
+
+
+def _acquire_timestamps() -> None:
+    global _timestamps_users, _original_timestamps
+    with _timestamps_lock:
+        _timestamps_users += 1
+        if _timestamps_users > 1:
+            return
+        try:
+            current = _read_timestamps()
+            if current != "enabled":
+                _original_timestamps = current
+                _netsh_tcp("set", "global", "timestamps=enabled")
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logger.warning("Включение TCP Timestamps: %s", exc)
+
+
+def _release_timestamps() -> None:
+    global _timestamps_users, _original_timestamps
+    with _timestamps_lock:
+        _timestamps_users -= 1
+        if _timestamps_users or _original_timestamps is None:
+            return
+        try:
+            if _read_timestamps() == "enabled":
+                _netsh_tcp("set", "global", f"timestamps={_original_timestamps}")
+            _original_timestamps = None
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            logger.warning("Восстановление TCP Timestamps: %s", exc)

@@ -713,7 +713,7 @@ class DashboardTab(QWidget):
     _coreInstallProgress = Signal(str)
     _coreInstallDone     = Signal(bool, str)
     _dnsToggleDone       = Signal(bool, bool, str)   # (enable, ok, error) — из dns_manager.apply_dns_async
-    _dnsRestoreFailed    = Signal(str)           # после обрыва связи со службой DNS не включился
+    _dnsRestoreFailed    = Signal(str)           # не удалось повторно включить DNS
     _tgProxyDone         = Signal(bool, str)     # (running, error) — из TgProxyManager.*_async
     _tgPolled            = Signal(int, bool, object, bool, str, object)  # (поколение, жив, клиенты, Telegram запущен, его exe, кому отказ)
     _tgMigrated          = Signal()              # переход со старого TgWsProxy завершён
@@ -1677,9 +1677,8 @@ class DashboardTab(QWidget):
     def _on_dns_toggle_done(self, enable: bool, ok: bool, error: str) -> None:
         self._dns_busy = False
         self._sw_dns.setEnabled(True)
-        # По цели операции, а не «перевернуть»: не включился — выключен,
-        # не выключился — включён
-        self._dns_enabled = enable if ok else not enable
+        # При неудачной смене сервера может продолжать работать предыдущий.
+        self._dns_enabled = dns_manager.has_active_dns()
 
         if not ok:
             self._dns_reapply_pending = False   # новая пара применится при следующем включении
@@ -1695,18 +1694,17 @@ class DashboardTab(QWidget):
             self.on_dns_changed()
 
     def _on_dns_restore_failed(self, error: str) -> None:
-        """Связь со службой обрывалась (она сбросила DNS), и включить его
-        снова не вышло — плитка не должна показывать «Включён»."""
-        if not self._dns_enabled or not self._sw_dns.isEnabled():
-            return      # пользователь как раз переключает сам — его результат и покажем
+        """Повторное включение после загрузки или переподключения не удалось."""
+        if not self._dns_enabled or self._dns_busy or dns_manager.has_active_dns():
+            return
         self._dns_enabled = False
         self._refresh_dns_button_style()
-        self._tile_dns.set_hint(f"Связь со службой прерывалась, DNS не включился: {error}", "error")
+        self._tile_dns.set_hint(f"Не удалось восстановить DNS: {error}", "error")
         self._tile_dns.set_error(True)
 
     def _refresh_dns_button_style(self) -> None:
         self._sw_dns.setChecked(self._dns_enabled)
-        pair = dns_manager.get_active_pair(self._config)
+        pair = dns_manager.applied_pair() or dns_manager.get_active_pair(self._config)
         if pair is None:
             self._dns_field.setText("Добавить сервер")
             self._dns_field.set_secondary("")
@@ -1717,8 +1715,8 @@ class DashboardTab(QWidget):
         if getattr(self, "_dns_restore_pending", False):
             self._tile_dns.set_hint(self.DNS_PENDING_HINT, "accent")
         else:
-            self._tile_dns.set_hint("При выходе вернётся DNS провайдера" if self._dns_enabled
-                                    else "Сейчас используется DNS провайдера")
+            self._tile_dns.set_hint("При выходе вернутся прежние настройки DNS" if self._dns_enabled
+                                    else "Сейчас используются системные настройки DNS")
 
     def _open_dns_menu(self) -> None:
         """Выбор активного сервера: он всегда первый в config["dns"]["pairs"]
@@ -1732,10 +1730,18 @@ class DashboardTab(QWidget):
         for i, p in enumerate(pairs):
             ips = " · ".join(x for x in (p.get("ipv4_main") or p.get("main", ""), p.get("ipv4_backup") or p.get("backup", "")) if x)
             options.append((i, p.get("name") or ips, ips, None))
-        open_options(self._dns_field, options, 0, self._on_dns_pair_pick, width=self._dns_field.width())
+        applied = dns_manager.applied_pair()
+        selected = 0
+        if applied:
+            selected = next((i for i, pair in enumerate(pairs)
+                             if dns_manager.normalize_pair(pair) == applied), -1)
+        open_options(self._dns_field, options, selected, self._on_dns_pair_pick, width=self._dns_field.width())
 
     def _on_dns_pair_pick(self, index: int) -> None:
         pairs = self._config.get("dns", {}).get("pairs", [])
+        if index == 0 and self._dns_enabled and dns_manager.applied_pair() != dns_manager.get_active_pair(self._config):
+            self.on_dns_changed()
+            return
         if index <= 0 or index >= len(pairs):
             return
         pairs.insert(0, pairs.pop(index))
@@ -2131,7 +2137,7 @@ class DashboardTab(QWidget):
         «Применяю…», нажать нельзя) / pending (DNS включится после проверки
         обновлений, нажать можно) / error (плитка красная)."""
         preset = self._presets_panel.selected_preset()
-        pair = dns_manager.get_active_pair(self._config)
+        pair = dns_manager.applied_pair() or dns_manager.get_active_pair(self._config)
         details = {
             "zapret": preset["name"] if preset else "работает",
             "dns": (pair.get("name") or pair.get("ipv4_main") or "включён") if pair else "включён",

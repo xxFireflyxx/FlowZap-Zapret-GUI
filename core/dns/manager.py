@@ -48,7 +48,7 @@ _bypass = threading.local()
 # apply_dns и повторное включение после обрыва связи со службой — по очереди:
 # иначе включение по старому состоянию могло бы перебить выключение
 _apply_lock = threading.Lock()
-# UI: «после обрыва связи DNS включить не вышло» — on_restore_failed(текст)
+# Уведомить интерфейс об ошибке повторного включения DNS.
 on_restore_failed: Optional[Callable[[str], None]] = None
 
 T = TypeVar("T")
@@ -62,7 +62,11 @@ def get_active_pair(config: dict) -> dict | None:
     pairs = config.get("dns", {}).get("pairs", [])
     if not pairs or not isinstance(pairs[0], dict):
         return None
-    pair = pairs[0]
+    return normalize_pair(pairs[0])
+
+
+def normalize_pair(pair: dict) -> dict | None:
+    """Привести адреса старых и новых записей к общему формату."""
     ipv4_main = pair.get("ipv4_main", pair.get("main", ""))
     ipv6_main = pair.get("ipv6_main", "")
     if not ipv4_main and not ipv6_main:
@@ -112,7 +116,7 @@ def apply_dns(enable: bool, pair: dict | None, allow_install: bool = False,
         error = _set_dns(enable, pair, allow_install, engine_dir)
         if not error:
             with _state_lock:
-                _active_pair = pair if enable else None
+                _active_pair = pair.copy() if enable and pair else None
                 _generation += 1
     return error
 
@@ -123,26 +127,42 @@ def has_active_dns() -> bool:
         return _active_pair is not None
 
 
+def applied_pair() -> dict | None:
+    """Последняя успешно применённая пара, независимо от выбора в настройках."""
+    with _state_lock:
+        return _active_pair.copy() if _active_pair else None
+
+
+def _restore_pair(pair: dict) -> str:
+    """Вызывается под _apply_lock после временного отключения DNS."""
+    global _active_pair, _generation
+    try:
+        error = _set_dns(True, pair)
+    except Exception as exc:
+        logger.exception("Ошибка восстановления DNS")
+        error = str(exc) or "Не удалось восстановить DNS"
+    if error:
+        with _state_lock:
+            _active_pair = None
+            _generation += 1
+    return error
+
+
 def _restore_after_reconnect() -> None:
     """Связь со службой оборвалась и восстановилась (core/service/client.py
     ServiceSession.on_reconnect): служба сочла FlowZap отключившимся и
     сбросила его DNS. Включаем то, что включал пользователь. Не вышло — UI
     показывает DNS выключенным (on_restore_failed)."""
-    global _active_pair, _generation
     with _apply_lock:
         with _state_lock:
             pair = _active_pair
         with _bypass_lock:
-            bypassing = _bypass_users > 0
-        if pair is None or bypassing:
-            return      # DNS выключен — или выключен на время повтора загрузки, тот вернёт сам
-        error = _set_dns(True, pair)
+            if pair is None or _bypass_users:
+                return
+        error = _restore_pair(pair)
         if not error:
             logger.info("DNS включён снова после обрыва связи со службой")
             return
-        with _state_lock:
-            _active_pair = None         # в системе он и правда выключен
-            _generation += 1
     logger.error(f"После обрыва связи со службой DNS не включился: {error}")
     if on_restore_failed:
         on_restore_failed(error)
@@ -329,14 +349,17 @@ def retry_without_dns(attempt: Callable[[], T], should_retry: Callable[[Exceptio
         return result
     finally:
         _bypass.active = False
+        restore_error = ""
         with _apply_lock, _bypass_lock:
             _bypass_users -= 1
             if _bypass_users == 0:
                 with _state_lock:
                     untouched = _generation == _bypass_generation
                 if untouched:
-                    error = _set_dns(True, _bypass_pair)
-                    if error:
-                        logger.error(f"DNS не включился обратно после загрузки: {error}")
-                    else:
+                    restore_error = _restore_pair(_bypass_pair)
+                    if not restore_error:
                         logger.info("DNS включён обратно после загрузки")
+        if restore_error:
+            logger.error(f"DNS не включился обратно после загрузки: {restore_error}")
+            if on_restore_failed:
+                on_restore_failed(restore_error)

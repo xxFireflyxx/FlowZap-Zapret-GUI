@@ -63,8 +63,8 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("FlowZap Service")]
 [assembly: AssemblyDescription("Фоновая служба FlowZap: запуск обхода и системные настройки")]
 [assembly: AssemblyProduct("FlowZap")]
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyFileVersion("1.5.1.0")]
+[assembly: AssemblyVersion("1.5.3.0")]
+[assembly: AssemblyFileVersion("1.5.3.0")]
 
 namespace FlowZap.Service
 {
@@ -72,7 +72,7 @@ namespace FlowZap.Service
     {
         public const string ServiceName = "FlowZapService";
         public const string DisplayName = "FlowZap Service";
-        public const string Version = "1.5.1";
+        public const string Version = "1.5.3";
         public const int Protocol = 1;
         // Файлы пресета (списки, .bin) — сейчас около 2 МБ; сообщение — они в base64
         public const int MaxRequestBytes = 16 * 1024 * 1024;
@@ -401,6 +401,69 @@ namespace FlowZap.Service
 
     // ── winws ─────────────────────────────────────────────────────────────
 
+    // Под gate движка. Запоминаем только то, что меняли сами.
+    sealed class TcpTimestamps
+    {
+        readonly Func<string, string> run;
+        string original;
+
+        public TcpTimestamps() : this(Netsh) { }
+        internal TcpTimestamps(Func<string, string> command) { run = command; }
+
+        static string Netsh(string command)
+        {
+            var psi = new ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "netsh.exe"),
+                "interface tcp " + command);
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            using (Process p = Process.Start(psi))
+            {
+                Task<string> output = p.StandardOutput.ReadToEndAsync();
+                if (!p.WaitForExit(5000))
+                {
+                    p.Kill();
+                    throw new System.TimeoutException("netsh не ответил вовремя");
+                }
+                if (p.ExitCode != 0 || !output.Wait(1000))
+                    throw new InvalidOperationException("Ошибка netsh: " + command);
+                return output.Result;
+            }
+        }
+
+        string Read()
+        {
+            Match match = Regex.Match(run("dump"), @"(?im)^\s*set\s+global\s+[^\r\n]*?\btimestamps=(enabled|disabled|allowed|default)(?=\s|$)");
+            if (!match.Success) throw new InvalidOperationException("Не удалось прочитать TCP Timestamps");
+            return match.Groups[1].Value.ToLowerInvariant();
+        }
+
+        public void Enable()
+        {
+            try
+            {
+                string current = Read();
+                if (current == "enabled") return;
+                original = current;
+                run("set global timestamps=enabled");
+            }
+            catch (Exception e) { Log.Write("Включение TCP Timestamps: " + e.Message); }
+        }
+
+        public void Restore()
+        {
+            if (original == null) return;
+            try
+            {
+                // Учитываем ручное изменение во время работы FlowZap.
+                if (Read() == "enabled") run("set global timestamps=" + original);
+                original = null;
+            }
+            catch (Exception e) { Log.Write("Восстановление TCP Timestamps: " + e.Message); }
+        }
+    }
+
     sealed class Engine
     {
         readonly object gate = new object();
@@ -410,7 +473,7 @@ namespace FlowZap.Service
         bool ready;
         object exitCode;            // int или null (остановлен по запросу / не запускался)
         int ownerClient;            // кто запустил: его отключение гасит обход
-        bool timestampsDone;
+        readonly TcpTimestamps timestamps = new TcpTimestamps();
         string engineVersion;       // version.txt движка; null — прочитать заново
         long seq;
         readonly LinkedList<KeyValuePair<long, string>> lines = new LinkedList<KeyValuePair<long, string>>();
@@ -573,7 +636,6 @@ namespace FlowZap.Service
                 StartPlan plan = Validation.Parse(request, actions);
                 StopLocked();
                 KillStrays();
-                EnableTimestamps();
                 PrepareRunDir();
 
                 List<string> argv = new List<string>();
@@ -614,9 +676,11 @@ namespace FlowZap.Service
                 // через очередь пула потоков.
                 p.Exited += delegate(object s, EventArgs e) { ThreadPool.QueueUserWorkItem(delegate { OnExit(p); }); };
 
+                timestamps.Enable();
                 try { p.Start(); }
                 catch (Exception e)
                 {
+                    timestamps.Restore();
                     // Например, антивирус не дал запустить winws.exe
                     p.Dispose();
                     Log.Write("winws не запустился: " + e.Message);
@@ -627,9 +691,17 @@ namespace FlowZap.Service
                 ready = false;
                 exitCode = null;
                 ownerClient = client;
-                job = CreateKillOnCloseJob(p);
-                p.BeginOutputReadLine();
-                p.BeginErrorReadLine();
+                try
+                {
+                    job = CreateKillOnCloseJob(p);
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                }
+                catch
+                {
+                    StopLocked();
+                    throw;
+                }
                 AddLine("[служба] winws запущен (PID " + p.Id + ")");
                 Log.Write("winws запущен, PID " + p.Id + ", клиент " + client);
                 return StatusLocked(client, -1);
@@ -669,7 +741,11 @@ namespace FlowZap.Service
 
         void StopLocked()
         {
-            if (process == null) return;
+            if (process == null)
+            {
+                timestamps.Restore();
+                return;
+            }
             bool wasRunning = !exited;
             // До Kill: WaitForExit может вызвать Exited прямо здесь (под этой же
             // блокировкой) — остановка по запросу не должна выглядеть падением
@@ -686,6 +762,7 @@ namespace FlowZap.Service
             }
             catch (Exception e) { Log.Write("Остановка winws: " + e.Message); }
             if (job != IntPtr.Zero) { Native.CloseHandle(job); job = IntPtr.Zero; }
+            timestamps.Restore();
             Process old = process;
             exited = true;
             exitCode = null;
@@ -718,22 +795,6 @@ namespace FlowZap.Service
                 catch (Exception) { }
                 finally { p.Dispose(); }
             }
-        }
-
-        void EnableTimestamps()
-        {
-            if (timestampsDone) return;
-            timestampsDone = true;
-            try
-            {
-                ProcessStartInfo psi = new ProcessStartInfo(
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "netsh.exe"),
-                    "interface tcp set global timestamps=enabled");
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                using (Process p = Process.Start(psi)) { p.WaitForExit(10000); }
-            }
-            catch (Exception e) { Log.Write("TCP timestamps: " + e.Message); }
         }
 
         static void PrepareRunDir()
@@ -786,6 +847,7 @@ namespace FlowZap.Service
             lock (gate)
             {
                 if (p != process || exited) return;
+                timestamps.Restore();
                 exited = true;
                 ready = false;
                 try { exitCode = p.ExitCode; } catch (Exception) { exitCode = -1; }
@@ -1475,7 +1537,7 @@ namespace FlowZap.Service
         // MIB_IPFORWARD_TABLE2: NumEntries, выравнивание до 8, затем строки
         // MIB_IPFORWARD_ROW2 по 104 байта; в строке InterfaceIndex — смещение 8,
         // DestinationPrefix.PrefixLength — 40 (0 = маршрут по умолчанию).
-        const int RouteRowsOffset = 8, RouteRowSize = 104, RouteIfIndex = 8, RoutePrefixLength = 40;
+        const int RouteRowsOffset = 8, RouteRowSize = 104, RouteIfIndex = 8, RouteFamily = 12, RoutePrefixLength = 40;
 
         [DllImport("iphlpapi.dll")]
         static extern int SetInterfaceDnsSettings(Guid iface, ref DNS_INTERFACE_SETTINGS settings);
@@ -1500,6 +1562,24 @@ namespace FlowZap.Service
             public string Name;
             public Guid Id;
             public int Index;
+            public NetworkInterfaceType Type;
+        }
+
+        static string DescribeDns(string value)
+        {
+            if (value == "-") return "недоступно";
+            return value.Length == 0 ? "авто" : value;
+        }
+
+        static string DescribeDns(string[] values)
+        {
+            return "IPv4=" + DescribeDns(values[0]) + ", IPv6=" + DescribeDns(values[1]);
+        }
+
+        static string ReadResult(Guid id)
+        {
+            try { return DescribeDns(new[] { Original(id, false), Original(id, true) }); }
+            catch (Exception e) { return "ошибка чтения: " + e.Message; }
         }
 
         // Исходный список хранится до успешного восстановления, в том числе
@@ -1511,32 +1591,59 @@ namespace FlowZap.Service
             List<Adapter> targets = new List<Adapter>();
             List<string> done = new List<string>();
             List<object> failed = new List<object>();
+            List<string> diagnostics = new List<string>();
             bool fallback = false;
             using (RegistryKey backup = Registry.LocalMachine.CreateSubKey(BackupKey))
             {
                 if (enable)
                 {
-                    targets = UpAdapters();
-                    HashSet<int> gateways = DefaultRouteInterfaces();
-                    List<Adapter> routed = targets.FindAll(a => gateways.Contains(a.Index));
+                    targets = UpAdapters(diagnostics);
+                    Dictionary<int, string> gateways = DefaultRouteInterfaces();
+                    List<Adapter> routed = targets.FindAll(a => gateways.ContainsKey(a.Index));
+                    foreach (Adapter candidate in targets)
+                    {
+                        string route;
+                        bool hasRoute = gateways.TryGetValue(candidate.Index, out route);
+                        string decision = hasRoute ? "выбран" : routed.Count == 0
+                            ? "выбран, у доступных адаптеров нет маршрута по умолчанию" : "пропущен";
+                        diagnostics.Add(candidate.Name + " (" + candidate.Type + ", индекс " + candidate.Index
+                            + ") | маршрут по умолчанию: " + (route ?? "нет") + " | " + decision);
+                    }
+                    if (targets.Count == 0) diagnostics.Add("Нет подходящих активных адаптеров");
                     if (routed.Count > 0) targets = routed;
                 }
                 else
                 {
+                    Dictionary<Guid, string> names = new Dictionary<Guid, string>();
+                    try
+                    {
+                        foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                        {
+                            Guid id;
+                            if (Guid.TryParse(ni.Id, out id)) names[id] = ni.Name;
+                        }
+                    }
+                    catch (Exception e) { diagnostics.Add("Не удалось прочитать имена адаптеров: " + e.Message); }
                     foreach (string key in backup.GetValueNames())
                     {
                         Guid id;
-                        if (Guid.TryParse(key, out id)) targets.Add(new Adapter { Id = id, Name = key });
+                        if (!Guid.TryParse(key, out id)) continue;
+                        string name;
+                        names.TryGetValue(id, out name);
+                        targets.Add(new Adapter { Id = id, Name = name ?? key });
                     }
                 }
                 foreach (Adapter adapter in targets)
                 {
+                    bool adapterFallback = false;
                     string key = adapter.Id.ToString("B");
                     try
                     {
                         string[] saved = ReadBackup(backup, key);
                         if (saved == null && !enable) continue;
                         string[] current = { Original(adapter.Id, false), Original(adapter.Id, true) };
+                        diagnostics.Add(adapter.Name + (enable ? " | до применения: " : " | до восстановления: ")
+                            + DescribeDns(current));
                         if (saved == null) saved = (string[])current.Clone();
                         if (saved.Length != 2) throw new InvalidDataException("Повреждена копия DNS");
                         if (saved[0] == "-" && saved[1] == "-")
@@ -1553,33 +1660,38 @@ namespace FlowZap.Service
                             }
                             backup.SetValue(key, string.Join("|", saved), RegistryValueKind.String);
                             backup.Flush();
-                            try { WriteSettings(adapter.Id, desired, current, ref fallback); }
+                            try { WriteSettings(adapter.Id, desired, current, ref adapterFallback); }
                             catch
                             {
-                                WriteSettings(adapter.Id, current, current, ref fallback);
+                                diagnostics.Add(adapter.Name + " | ошибка применения, возвращаю предыдущие значения");
+                                WriteSettings(adapter.Id, current, current, ref adapterFallback);
                                 if (current[0] == saved[0] && current[1] == saved[1]) backup.DeleteValue(key);
                                 throw;
                             }
                         }
                         else
                         {
-                            WriteSettings(adapter.Id, saved, saved, ref fallback);
+                            WriteSettings(adapter.Id, saved, saved, ref adapterFallback);
                             backup.DeleteValue(key);
                         }
+                        diagnostics.Add(adapter.Name + (enable ? " | после применения: " : " | после восстановления: ")
+                            + ReadResult(adapter.Id) + (adapterFallback ? " | использован PowerShell" : ""));
                         done.Add(adapter.Name);
                     }
                     catch (Exception e)
                     {
-                        Log.Write("DNS: " + adapter.Name + ": " + e.Message);
+                        diagnostics.Add(adapter.Name + " | ошибка: " + e.Message + " | итог: " + ReadResult(adapter.Id));
                         failed.Add(new Dictionary<string, object> { { "name", adapter.Name }, { "error", e.Message } });
                     }
+                    fallback |= adapterFallback;
                 }
             }
+            foreach (string line in diagnostics) Log.Write("DNS: " + line);
             if (done.Count > 0)
                 try { DnsFlushResolverCache(); } catch (EntryPointNotFoundException) { }
             return new Dictionary<string, object> {
                 { "ok", true }, { "no_adapter", enable && targets.Count == 0 },
-                { "adapters", done }, { "failed", failed }, { "method", fallback ? "powershell" : "api" }
+                { "diagnostics", diagnostics }, { "adapters", done }, { "failed", failed }, { "method", fallback ? "powershell" : "api" }
             };
         }
 
@@ -1700,19 +1812,29 @@ namespace FlowZap.Service
             return string.Join(",", list);
         }
 
-        static List<Adapter> UpAdapters()
+        static List<Adapter> UpAdapters(List<string> diagnostics)
         {
             List<Adapter> result = new List<Adapter>();
             foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (ni.OperationalStatus != OperationalStatus.Up ||
                     ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                    ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                    ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                {
+                    diagnostics.Add(ni.Name + " (" + ni.NetworkInterfaceType + ") | пропущен: "
+                        + (ni.OperationalStatus != OperationalStatus.Up ? "состояние " + ni.OperationalStatus : "служебный интерфейс"));
+                    continue;
+                }
                 Guid id;
-                if (!Guid.TryParse(ni.Id, out id)) continue;
+                if (!Guid.TryParse(ni.Id, out id))
+                {
+                    diagnostics.Add(ni.Name + " | пропущен: неизвестный идентификатор");
+                    continue;
+                }
                 Adapter a = new Adapter();
                 a.Name = ni.Name;
                 a.Id = id;
+                a.Type = ni.NetworkInterfaceType;
                 a.Index = InterfaceIndex(ni);
                 result.Add(a);
             }
@@ -1729,20 +1851,24 @@ namespace FlowZap.Service
             return -1;
         }
 
-        static HashSet<int> DefaultRouteInterfaces()
+        static Dictionary<int, string> DefaultRouteInterfaces()
         {
             IntPtr table;
             int error = GetIpForwardTable2(AF_UNSPEC, out table);
             if (error != 0) throw new System.ComponentModel.Win32Exception(error);
-            HashSet<int> result = new HashSet<int>();
+            var result = new Dictionary<int, string>();
             try
             {
                 int count = Marshal.ReadInt32(table);
                 for (int i = 0; i < count; i++)
                 {
                     IntPtr row = new IntPtr(table.ToInt64() + RouteRowsOffset + (long)i * RouteRowSize);
-                    if (Marshal.ReadByte(row, RoutePrefixLength) == 0)
-                        result.Add(Marshal.ReadInt32(row, RouteIfIndex));
+                    if (Marshal.ReadByte(row, RoutePrefixLength) != 0) continue;
+                    int index = Marshal.ReadInt32(row, RouteIfIndex);
+                    AddressFamily family = (AddressFamily)Marshal.ReadInt16(row, RouteFamily);
+                    string label = family == AddressFamily.InterNetwork ? "IPv4" : "IPv6";
+                    string previous;
+                    result[index] = result.TryGetValue(index, out previous) && previous != label ? "IPv4 и IPv6" : label;
                 }
             }
             finally { FreeMibTable(table); }
