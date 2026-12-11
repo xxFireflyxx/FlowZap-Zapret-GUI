@@ -2,7 +2,7 @@
   "format": 1,
   "kind": "file",
   "name": "builtin-dns.toml",
-  "sha256": "f22607ea6c35790d96bae64eebc03ada502840f7bb403179f0970c4ba3882d50",
+  "sha256": "8018682c00aafc39bad9ec19df717ca1760a5425e208867a247354d488a6ca54",
   "key": "main",
-  "signature": "bqeD2Qx1dura6jDn7AXvmlnLymcyOxiuXTJy0KPVXwcCuzCphD0Y0l4N7ygcf4UICZddwIS1XfsaNx3rDm1dDQ=="
+  "signature": "jmRO5aHJ/0UUnwXpnleW9X2oxk3LLYdSdoyLP7QCbdDZLVtCr7tfVul8wycUg7Mq50Tukk9SRiw2eiwAgV6jDw=="
 }
