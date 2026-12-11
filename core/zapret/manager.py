@@ -14,6 +14,7 @@ core/zapret/manager.py
 """
 
 import logging
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -24,11 +25,25 @@ from typing import Callable, Optional
 from core.zapret import runner
 from core.service import client as service_client
 from core.system import winproc
+from core.system.logfiles import log_block
+from core.zapret.presets import read_game_filter, read_youtube_ws
 from core.zapret.runner import WinwsHandle
 from core.service.client import ServiceError
 from core.zapret.winws import WINWS_EXE, build_winws_cmd, installed_executable, warmup_windivert
 
 logger = logging.getLogger(__name__)
+
+
+def _engine_errors(process: WinwsHandle) -> list[str]:
+    """Пропускаем команды, ссылки и строки с секретами из вывода движка."""
+    lines = []
+    for line in process.tail:
+        if re.search(r"(?i)secret|token|password|authorization|api[_-]?key|://|--\w|[a-f0-9]{32,}", line):
+            continue
+        line = re.sub(r"(?i)[a-z]:[\\/]+users[\\/]+[^\\/]+", "<профиль>", line)
+        if line.strip():
+            lines.append(line.strip()[:300])
+    return lines[-4:]
 
 
 class ServiceState(Enum):
@@ -123,7 +138,15 @@ class ServiceManager:
                 if built is None:
                     return self._fail(f"Не удалось прочитать аргументы winws из {bat.name}")
                 cmd, cwd = built
-                self._emit_log(f"[INFO] Пресет: {bat.name}")
+                mode = read_game_filter(bat.parent)[0]
+                game = {"all": "TCP и UDP", "tcp": "TCP", "udp": "UDP"}.get(mode, "выкл")
+                engine = Path(cmd[0]).name
+                details = [f"Пресет: {bat.name}", f"Движок: {engine}", f"Game Filter: {game}"]
+                if engine.lower() == "winws2.exe":
+                    ws = read_youtube_ws(bat.parent)
+                    details.append(f"YouTube WS: {ws if ws != 'disabled' else 'выкл'}")
+                logger.info(log_block("Параметры запуска обхода", details))
+                self.on_log(f"[INFO] Пресет: {bat.name}")
                 self._emit_log(f"[DEBUG] Аргументы: {' '.join(cmd[1:6])}…")
                 self._process = runner.launch(cmd, cwd, on_line=self._on_winws_line,
                                               allow_install=allow_install)
@@ -265,7 +288,9 @@ class ServiceManager:
             if self._process is not process or self._stop_event.is_set():
                 return
             if return_code != 0:
-                self._emit_log(f"[ERROR] {self.name} завершился с кодом {return_code}")
+                message = f"{self.name} завершился с кодом {return_code}"
+                logger.error(log_block(message, _engine_errors(process)))
+                self.on_log(f"[ERROR] {message}")
                 self._set_state(ServiceState.ERROR)
             else:
                 self._emit_log(f"[INFO] {self.name} завершился (код 0)")

@@ -23,6 +23,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
+from core.system.logfiles import log_block
 from core.zapret import runner
 from core.service import client as service_client
 from core.service.client import ServiceError
@@ -240,23 +241,28 @@ def _apply_direct(enable: bool, pair: dict | None, addresses: list[str]) -> str:
 
 
 def _dns_result(reply: dict, enable: bool, pair: dict | None, addresses: list[str], via: str) -> str:
+    lines = list(reply.get("diagnostics") or [])
+    title = "Применение DNS" if enable else "Восстановление DNS"
+    if enable:
+        lines.insert(0, f"{(pair or {}).get('name', '?')} ({', '.join(addresses)})")
     if reply.get("no_adapter"):
-        return "Нет активного сетевого подключения"
+        error = "Нет активного сетевого подключения"
+        logger.error(log_block(f"{title} {via}", lines + [error]))
+        return error
+
     done = reply.get("adapters") or []
-    failed = [f.get("name", "?") for f in reply.get("failed") or []]
-    for f in reply.get("failed") or []:
-        logger.error(f"DNS: {f.get('name')}: {f.get('error')}")
-    return _summary(enable, pair, addresses, done, failed, via)
-
-
-def _summary(enable: bool, pair: dict | None, addresses: list[str],
-             done: list[str], failed: list[str], via: str) -> str:
-    what = f"DNS установлен {via}: {(pair or {}).get('name', '?')} ({', '.join(addresses)})" if enable \
-        else f"Прежние настройки DNS восстановлены {via}"
-    logger.info(f"{what} | Адаптеры: {', '.join(done) or '—'}"
-                + (f" | Ошибка: {', '.join(failed)}" if failed else ""))
-    if failed and (not done or not enable):
-        return f"Не удалось изменить DNS на адаптере: {', '.join(failed)}"
+    failed = reply.get("failed") or []
+    if not reply.get("diagnostics"):
+        lines.extend(f"{item.get('name', '?')}: {item.get('error')}" for item in failed)
+    lines.append("Успешно: " + (", ".join(done) or "—"))
+    if failed:
+        names = ", ".join(item.get("name", "?") for item in failed)
+        lines.append("Ошибка: " + names)
+        logger.error(log_block(f"{title} {via}", lines))
+        if not done or not enable:
+            return f"Не удалось изменить DNS на адаптере: {names}"
+    else:
+        logger.info(log_block(f"{title} {via}", lines))
     return ""
 
 

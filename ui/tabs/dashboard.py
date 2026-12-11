@@ -1774,7 +1774,7 @@ class DashboardTab(QWidget):
             return
         self._dns_restore_pending = True
         if self._config.get("updater", {}).get("check_on_start", True):
-            log.info("DNS был включён при выходе — включу после проверки обновлений")
+            log.info("DNS был включён при выходе — включу после проверки обновлений", extra={"section": "Восстановление при запуске"})
             self._tile_dns.set_hint(self.DNS_PENDING_HINT, "accent")
             return
         self.restore_dns_now()
@@ -1793,7 +1793,7 @@ class DashboardTab(QWidget):
         pair = dns_manager.get_active_pair(self._config)
         if pair is None or self._dns_enabled:
             return
-        log.info("Восстанавливаю DNS — был включён при выходе")
+        log.info("Восстанавливаю DNS — был включён при выходе", extra={"section": "Восстановление при запуске"})
         self._sw_dns.setEnabled(False)
         self._tile_dns.set_state(True, "Применяю…")
         # Без окна установки службы: его показываем только на нажатие пользователя
@@ -1833,7 +1833,7 @@ class DashboardTab(QWidget):
         self._tg_poll_timer.start()
         self._poll_tg()
         if self._restore_enabled() and self._config.get("state", {}).get("tgproxy"):
-            log.info("Восстанавливаю TG Proxy — был включён при выходе")
+            log.info("Восстанавливаю TG Proxy — был включён при выходе", extra={"section": "Восстановление при запуске"})
             # Telegram — свёрнутым в трей, как при его собственном автозапуске:
             # FlowZap стартует вместе с Windows, окно выскакивать не должно.
             # До переключения: результат может прийти раньше, чем оно вернётся

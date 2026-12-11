@@ -15,6 +15,59 @@ from pathlib import Path
 ARCHIVE_DIR = "archive"
 
 
+def log_block(title: str, lines: list[str]) -> str:
+    """Одна запись на событие, чтобы потоки не перемешивали строки."""
+    rows = [f"─── {title} ───"]
+    rows.extend("    " + " ".join(line.splitlines()) for line in lines if line)
+    return "\n".join(rows) + "\n"
+
+
+class FlowZapFormatter(logging.Formatter):
+    """Короткие события и отдельные блоки в пользовательском журнале."""
+
+    _sections = {
+        "core.zapret.presets": "Пресеты",
+        "core.zapret.preset_checker": "Пресеты",
+        "core.zapret": "Обход",
+        "core.dns": "DNS",
+        "core.service": "Фоновая служба",
+        "core.tgproxy": "Telegram Proxy",
+        "core.announcements": "Объявления и исправления",
+        "core.repairs": "Объявления и исправления",
+        "core.updates": "Обновления",
+        "ui.tabs.updates": "Обновления",
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._section = ""
+
+    def format(self, record: logging.LogRecord) -> str:
+        message = super().format(record).rstrip()
+        if record.name == "core.zapret.manager":
+            message = re.sub(r"^\[\d\d:\d\d:\d\d\] \[[A-Z]+\] ", "", message)
+        level = "" if record.levelno == logging.INFO else f"[{record.levelname}] "
+        if message.startswith("─── "):
+            self._section = ""
+            stamp = self.formatTime(record, "%Y-%m-%d %H:%M:%S")
+            return f"\n{stamp}  {level}{message}"
+
+        section = getattr(record, "section", None)
+        if not section:
+            section = next((title for name, title in self._sections.items()
+                            if record.name == name or record.name.startswith(name + ".")), "FlowZap")
+        # При проверке размера файла RotatingFileHandler форматирует запись дважды.
+        # Для каждого обработчика сохраняем одно решение о выводе заголовка.
+        if not hasattr(record, "_section_headers"):
+            record._section_headers = {}
+        show_header = record._section_headers.setdefault(self, section != self._section)
+        self._section = section
+        heading = f"\n─── {section} ───\n" if show_header else ""
+        stamp = self.formatTime(record, "%H:%M:%S")
+        source = f"{record.name}: " if record.levelno >= logging.WARNING else ""
+        return f"{heading}    {stamp}  {level}{source}{message}"
+
+
 class ArchivedLogHandler(logging.handlers.RotatingFileHandler):
     """RotatingFileHandler, копии которого лежат в logs/archive/<имя>.<N><расширение>."""
 

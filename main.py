@@ -82,11 +82,16 @@ def setup_logging(log_dir: Path) -> None:
     level = logging.INFO if getattr(sys, "frozen", False) else logging.DEBUG
     # С ограничением: без него flowzap.log рос без конца (~300 КБ в день).
     # Прежние части — в logs/archive/, в logs/ только текущие файлы
-    from core.system.logfiles import ArchivedLogHandler, tidy_old_backups
+    from core.system.logfiles import ArchivedLogHandler, FlowZapFormatter, tidy_old_backups
     tidy_old_backups(log_dir)
-    handlers = [ArchivedLogHandler(log_file, max_bytes=2 * 1024 * 1024, backups=2)]
+    file_handler = ArchivedLogHandler(log_file, max_bytes=2 * 1024 * 1024, backups=2)
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(FlowZapFormatter())
+    handlers = [file_handler]
     if _HAS_CONSOLE:
-        handlers.append(logging.StreamHandler(sys.stdout))
+        console = logging.StreamHandler(sys.stdout)
+        console.setFormatter(FlowZapFormatter())
+        handlers.append(console)
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -369,11 +374,36 @@ def _collect_garbage_on_gui_thread(app: QApplication) -> None:
     timer.start(GC_INTERVAL_MS)
 
 
+def _log_environment(core_dir: Path) -> None:
+    from core.service import client
+    from core.system.logfiles import log_block
+    from core.updates.tgproxy import get_installed_tg_proxy_version
+    from core.updates.zapret import get_installed_core_version
+    from core.version import GUI_VERSION
+
+    windows = sys.getwindowsversion()
+    system = "Windows 11" if windows.major == 10 and windows.build >= 22000 else f"Windows {windows.major}"
+    if windows.product_type != 1:
+        system = "Windows Server"
+    if client.service_installed():
+        mode = "фоновая служба " + client.version_text(client.installed_version())
+    else:
+        mode = "от администратора" if client.is_admin() else "без службы и прав администратора"
+    core = get_installed_core_version(core_dir) or "нет данных"
+    proxy = get_installed_tg_proxy_version(ROOT / "tgproxy") or "нет данных"
+    logging.getLogger("flowzap").info(log_block(f"Запуск FlowZap {GUI_VERSION}", [
+        f"{system}, сборка {windows.build}",
+        f"Режим запуска: {mode}",
+        f"Zapret Core: {core}",
+        f"Telegram Proxy: {proxy}",
+    ]))
+
+
 def main() -> None:
     setup_logging(ROOT / "logs")
     setup_crash_handling(ROOT / "logs")
     log = logging.getLogger("flowzap")
-    log.info("─── FlowZap запускается ───")
+    log.debug("Запуск FlowZap")
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)  # закрытие окна сворачивает в трей, не завершает процесс
@@ -413,6 +443,11 @@ def main() -> None:
         log.exception("Не удалось восстановить прерванное обновление Telegram Proxy")
         QMessageBox.warning(None, "FlowZap", "Не удалось восстановить Telegram Proxy после обновления. Подробности в логе.")
         sys.exit(1)
+
+    try:
+        _log_environment(core_dir)
+    except Exception:
+        log.warning("Не удалось собрать сведения о запуске", exc_info=True)
 
     from ui.theme import DEFAULT_THEME, theme
     theme.set_theme(config.get("ui", {}).get("theme", DEFAULT_THEME))
@@ -474,7 +509,7 @@ def main() -> None:
         window.show()
 
     # Игровые списки (Game Filter) качает главная при создании — только если фильтр включён
-    log.info("UI готов, запуск event loop")
+    log.debug("Интерфейс готов, запуск цикла событий")
     sys.exit(app.exec())
 
 

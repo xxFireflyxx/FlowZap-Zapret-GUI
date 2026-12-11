@@ -277,7 +277,8 @@ def parse_bat(bat_path: Path, *, executable_name: str | None = None) -> Optional
             # Первый не-аргумент после набора аргументов — стоп
             break
 
-    logger.debug(f"parse_bat {bat_path.name}: {len(cleaned)} args")
+    if executable_name:
+        logger.debug("Пресет %s: аргументов %d", bat_path.name, len(cleaned))
     return cleaned if cleaned else None
 
 
@@ -339,4 +340,8 @@ def list_presets(presets_dir: Path) -> list[dict]:
             'desc': get_bat_description(args, bat) if args else '(аргументы не распарсены)',
         })
 
+    failed = [preset["name"] for preset in presets if not preset["args"]]
+    if failed:
+        logger.warning("Не удалось разобрать пресеты: %s", ", ".join(failed))
+    logger.info("Пресеты: загружено %d из %d", len(presets) - len(failed), len(presets))
     return presets
