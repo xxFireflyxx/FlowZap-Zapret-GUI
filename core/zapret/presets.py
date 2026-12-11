@@ -44,7 +44,7 @@ _GAME_RANGE_DEFAULT = "1024-65535"
 _PORT_ITEM_RE = re.compile(r"([1-9]\d{0,4})(?:-([1-9]\d{0,4}))?")
 
 
-YOUTUBE_WS_DEFAULT = "ws-disorder"
+YOUTUBE_WS_DEFAULT = "disabled"
 _YOUTUBE_WS_ACTIONS = {
     "disabled": "",
     "ws-fake": (
