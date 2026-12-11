@@ -1207,8 +1207,8 @@ class DashboardTab(QWidget):
         self._tile_dns = ServiceTile(
             Glyph.GLOBE, "Свой DNS", "Сервер",
             "Переключает DNS сетевого адаптера на выбранный сервер. Список серверов — "
-            "во вкладке «Параметры». При выходе из FlowZap DNS возвращается "
-            "к автоматическому (DHCP).",
+            "во вкладке «Параметры». При отключении или выходе из FlowZap "
+            "восстанавливаются прежние настройки DNS.",
         )
         self._sw_dns = self._tile_dns.switch
         self._sw_dns.clicked.connect(self._on_dns_toggle)
@@ -1815,7 +1815,7 @@ class DashboardTab(QWidget):
         pair = dns_manager.get_active_pair(self._config)
         if pair is None:
             # Последнюю пару удалили, пока DNS был включён — держать
-            # включённым нечего, сбрасываем на DHCP.
+            # включённым нечего, возвращаем прежние настройки.
             self._dns_enabled = False
 
         self._tile_dns.set_error(False)
@@ -2350,8 +2350,7 @@ class DashboardTab(QWidget):
                 self._save_config_fn()
 
     def shutdown(self) -> None:
-        """Синхронно остановить всё, что включил пользователь: сбросить DNS на
-        DHCP, остановить zapret и TG Proxy. Зовётся MainWindow из
+        """Синхронно остановить всё, что включил пользователь: восстановить DNS, остановить zapret и TG Proxy. Зовётся MainWindow из
         QApplication.aboutToQuit при РЕАЛЬНОМ выходе (не при сворачивании в трей).
         Асинхронные *_async тут не годятся — процесс завершится раньше, чем
         потоки успеют отработать. Шаги независимы: сбой одного не пропускает
@@ -2391,7 +2390,7 @@ class DashboardTab(QWidget):
             # final: идущий запуск или опрос не подключится заново после выхода
             service_client.session.close(final=True)
         else:
-            if self._dns_enabled:
+            if self._dns_enabled or dns_manager.has_active_dns():
                 error = dns_manager.apply_dns(False, None)
                 if error:
                     log.error(f"Не удалось сбросить DNS при выходе: {error}")

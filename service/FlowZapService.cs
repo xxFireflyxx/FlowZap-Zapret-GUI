@@ -57,13 +57,14 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 [assembly: AssemblyTitle("FlowZap Service")]
 [assembly: AssemblyDescription("Фоновая служба FlowZap: запуск обхода и системные настройки")]
 [assembly: AssemblyProduct("FlowZap")]
-[assembly: AssemblyVersion("1.5.0.0")]
-[assembly: AssemblyFileVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
+[assembly: AssemblyFileVersion("1.5.1.0")]
 
 namespace FlowZap.Service
 {
@@ -71,7 +72,7 @@ namespace FlowZap.Service
     {
         public const string ServiceName = "FlowZapService";
         public const string DisplayName = "FlowZap Service";
-        public const string Version = "1.5.0";
+        public const string Version = "1.5.1";
         public const int Protocol = 1;
         // Файлы пресета (списки, .bin) — сейчас около 2 МБ; сообщение — они в base64
         public const int MaxRequestBytes = 16 * 1024 * 1024;
@@ -814,7 +815,7 @@ namespace FlowZap.Service
             s["owner"] = running && client == ownerClient;
             if (engineVersion == null) engineVersion = ReadEngineVersion();
             s["engine_version"] = engineVersion;
-            s["features"] = new[] { "app-update", "zapret2" };
+            s["features"] = new[] { "app-update", "zapret2", "dns-restore" };
             s["seq"] = seq;
             if (since >= 0)
             {
@@ -1389,41 +1390,6 @@ namespace FlowZap.Service
     // Windows — до 15 с), зато работает везде.
     sealed class DnsControl
     {
-        // Адаптеры: при включении — через которые идёт интернет (есть маршрут по
-        // умолчанию); нет таких — все включённые. Сброс — на всех включённых.
-        // Status и маршруты не переводятся — работает на любом языке Windows.
-        const string Script = @"
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-try {
-    $up = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' })
-    if ($up.Count -eq 0) { Write-Output 'NOADAPTER'; exit 0 }
-    $targets = $up
-    if (__ENABLE__) {
-        $gw = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0', '::/0' -ErrorAction SilentlyContinue |
-                Select-Object -ExpandProperty ifIndex -Unique)
-        $withGw = @($up | Where-Object { $gw -contains $_.ifIndex })
-        if ($withGw.Count -gt 0) { $targets = $withGw }
-    }
-    foreach ($a in $targets) {
-        try {
-            if (__ENABLE__) {
-                Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses @(__ADDRESSES__)
-            } else {
-                Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses
-            }
-            Write-Output ('OK|' + $a.Name)
-        } catch {
-            Write-Output ('ERR|' + $a.Name + '|' + $_.Exception.Message)
-        }
-    }
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-} catch {
-    Write-Output ('FATAL|' + $_.Exception.Message)
-    exit 1
-}
-";
-
         readonly object gate = new object();
         int owner;          // кто включил DNS: его отключение сбрасывает DNS
 
@@ -1446,7 +1412,7 @@ try {
                 // До Run: если адреса встали лишь частично и Run бросил ошибку,
                 // отключение этого FlowZap всё равно сбросит DNS
                 owner = client;
-                Dictionary<string, object> result = Run(true, addresses);
+                Dictionary<string, object> result = DnsApi.Apply(true, addresses);
                 Log.Write("DNS установлен: " + string.Join(", ", addresses) + " (клиент " + client + ", " + result["method"] + ")");
                 return result;
             }
@@ -1456,121 +1422,34 @@ try {
         {
             lock (gate)
             {
-                Dictionary<string, object> result = Run(false, new List<IPAddress>());
-                owner = 0;
-                Log.Write("DNS сброшен на автоматический (" + result["method"] + ")" + (reason == null ? "" : " — " + reason));
+                Dictionary<string, object> result = DnsApi.Apply(false, new List<IPAddress>());
+                if (((List<object>)result["failed"]).Count == 0) owner = 0;
+                Log.Write("Восстановление DNS (" + result["method"] + ")" + (reason == null ? "" : " — " + reason));
                 return result;
             }
         }
 
         public void ClientGone(int client)
         {
-            bool mine;
-            lock (gate) { mine = owner != 0 && owner == client; }
-            if (!mine) return;
-            try { Reset("FlowZap отключился"); }
-            catch (Exception e) { Log.Write("Сброс DNS: " + e.Message); }
+            lock (gate)
+            {
+                if (owner == 0 || owner != client) return;
+                try { Reset("FlowZap отключился"); }
+                catch (Exception e) { Log.Write("Восстановление DNS: " + e.Message); }
+            }
         }
 
         public void Shutdown()
         {
-            bool set;
-            lock (gate) { set = owner != 0; }
-            if (!set) return;
-            try { Reset("служба останавливается"); }
-            catch (Exception e) { Log.Write("Сброс DNS: " + e.Message); }
-        }
-
-        static Dictionary<string, object> Run(bool enable, List<IPAddress> addresses)
-        {
-            try
+            lock (gate)
             {
-                Dictionary<string, object> result = DnsApi.Apply(enable, addresses);
-                int failed = ((List<object>)result["failed"]).Count;
-                if (!(bool)result["no_adapter"] && failed == 0)
-                {
-                    result["method"] = "api";
-                    return result;
-                }
-                Log.Write("DNS через API: " + (failed > 0 ? "не применился на адаптерах: " + failed : "не найдено включённых адаптеров") +
-                          " — пробую через PowerShell");
+                if (owner == 0) return;
+                try { Reset("служба останавливается"); }
+                catch (Exception e) { Log.Write("Восстановление DNS: " + e.Message); }
             }
-            catch (Exception e)
-            {
-                Log.Write("DNS через API: " + e.Message + " — пробую через PowerShell");
-            }
-            Dictionary<string, object> fallback = RunPowerShell(enable, addresses);
-            fallback["method"] = "powershell";
-            return fallback;
-        }
-
-        static Dictionary<string, object> RunPowerShell(bool enable, List<IPAddress> addresses)
-        {
-            List<string> quoted = addresses.ConvertAll(ip => "'" + ip.ToString() + "'");
-            string script = Script.Replace("__ENABLE__", enable ? "$true" : "$false").Replace("__ADDRESSES__", string.Join(", ", quoted));
-            ProcessStartInfo psi = new ProcessStartInfo(
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"),
-                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
-                Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            psi.RedirectStandardOutput = true;
-            psi.RedirectStandardError = true;
-            psi.StandardOutputEncoding = Encoding.UTF8;
-
-            List<string> done = new List<string>();
-            List<object> failed = new List<object>();
-            bool noAdapter = false;
-            string fatal = null;
-            using (Process p = Process.Start(psi))
-            {
-                // Читаем оба потока сразу и параллельно: ReadToEnd до WaitForExit
-                // ждал бы выхода сколько угодно (тайм-аут не срабатывал), а
-                // переполненный stderr остановил бы PowerShell
-                Task<string> output = p.StandardOutput.ReadToEndAsync();
-                Task<string> errors = p.StandardError.ReadToEndAsync();
-                if (!p.WaitForExit(30000)) { try { p.Kill(); } catch (Exception) { } throw new InvalidOperationException("Windows не ответила вовремя — попробуйте ещё раз"); }
-                string stdout = output.Wait(5000) ? output.Result : "";
-                errors.Wait(1000);
-                foreach (string raw in stdout.Split('\n'))
-                {
-                    string line = raw.Trim();
-                    if (line == "NOADAPTER") noAdapter = true;
-                    else if (line.StartsWith("OK|")) done.Add(line.Substring(3));
-                    else if (line.StartsWith("ERR|"))
-                    {
-                        string[] parts = line.Substring(4).Split(new[] { '|' }, 2);
-                        Dictionary<string, object> f = new Dictionary<string, object>();
-                        f["name"] = parts[0];
-                        f["error"] = parts.Length > 1 ? parts[1] : "";
-                        failed.Add(f);
-                        Log.Write("DNS: " + parts[0] + ": " + f["error"]);
-                    }
-                    else if (line.StartsWith("FATAL|")) fatal = line.Substring(6);
-                }
-            }
-            if (fatal != null)
-            {
-                Log.Write("DNS: " + fatal);
-                throw new InvalidOperationException("Не удалось изменить DNS — подробности в журнале службы");
-            }
-            Dictionary<string, object> result = new Dictionary<string, object>();
-            result["ok"] = true;
-            result["no_adapter"] = noAdapter;
-            result["adapters"] = done;
-            result["failed"] = failed;
-            return result;
         }
     }
 
-    // DNS напрямую через Windows API: SetInterfaceDnsSettings (iphlpapi,
-    // Windows 10 2004+; на более старых — EntryPointNotFoundException, и
-    // DnsControl повторит через PowerShell). Адаптеры — те же, что в скрипте
-    // DnsControl. После записи адреса читаются обратно: если Windows сказала
-    // «готово», а стоит другое, — это тоже ошибка (и тоже повтор через
-    // PowerShell). IPv4 и IPv6 ставятся раздельно; семейство, для которого у
-    // пары нет адресов, сбрасывается на автоматический — иначе при смене пары
-    // остались бы IPv6-адреса прошлой.
     static class DnsApi
     {
         [StructLayout(LayoutKind.Sequential)]
@@ -1623,40 +1502,146 @@ try {
             public int Index;
         }
 
-        // Ответ в том же виде, что у DnsControl.RunPowerShell
+        // Исходный список хранится до успешного восстановления, в том числе
+        // при смене пары, перезапуске службы и временном отключении адаптера.
+        const string BackupKey = @"SOFTWARE\FlowZap\DnsBackup";
+
         public static Dictionary<string, object> Apply(bool enable, List<IPAddress> addresses)
         {
-            List<Adapter> targets = UpAdapters();
-            if (enable && targets.Count > 0)
-            {
-                HashSet<int> gateways = DefaultRouteInterfaces();
-                List<Adapter> withGateway = targets.FindAll(a => gateways.Contains(a.Index));
-                if (withGateway.Count > 0) targets = withGateway;
-            }
-            string v4 = Servers(addresses, AddressFamily.InterNetwork);
-            string v6 = Servers(addresses, AddressFamily.InterNetworkV6);
-
+            List<Adapter> targets = new List<Adapter>();
             List<string> done = new List<string>();
             List<object> failed = new List<object>();
-            foreach (Adapter a in targets)
+            bool fallback = false;
+            using (RegistryKey backup = Registry.LocalMachine.CreateSubKey(BackupKey))
             {
-                string error = ApplyFamily(a.Id, false, v4) ?? ApplyFamily(a.Id, true, v6);
-                if (error == null) { done.Add(a.Name); continue; }
-                Dictionary<string, object> f = new Dictionary<string, object>();
-                f["name"] = a.Name;
-                f["error"] = error;
-                failed.Add(f);
-                Log.Write("DNS через API: " + a.Name + ": " + error);
+                if (enable)
+                {
+                    targets = UpAdapters();
+                    HashSet<int> gateways = DefaultRouteInterfaces();
+                    List<Adapter> routed = targets.FindAll(a => gateways.Contains(a.Index));
+                    if (routed.Count > 0) targets = routed;
+                }
+                else
+                {
+                    foreach (string key in backup.GetValueNames())
+                    {
+                        Guid id;
+                        if (Guid.TryParse(key, out id)) targets.Add(new Adapter { Id = id, Name = key });
+                    }
+                }
+                foreach (Adapter adapter in targets)
+                {
+                    string key = adapter.Id.ToString("B");
+                    try
+                    {
+                        string[] saved = ReadBackup(backup, key);
+                        if (saved == null && !enable) continue;
+                        string[] current = { Original(adapter.Id, false), Original(adapter.Id, true) };
+                        if (saved == null) saved = (string[])current.Clone();
+                        if (saved.Length != 2) throw new InvalidDataException("Повреждена копия DNS");
+                        if (saved[0] == "-" && saved[1] == "-")
+                            throw new InvalidOperationException("Не удалось прочитать параметры адаптера");
+                        if (enable)
+                        {
+                            string[] desired = { Servers(addresses, AddressFamily.InterNetwork),
+                                                 Servers(addresses, AddressFamily.InterNetworkV6) };
+                            for (int i = 0; i < 2; i++)
+                            {
+                                if (current[i] == "-" && desired[i].Length > 0)
+                                    throw new InvalidOperationException("Семейство адресов недоступно");
+                                if (saved[i] == "-") saved[i] = current[i];
+                            }
+                            backup.SetValue(key, string.Join("|", saved), RegistryValueKind.String);
+                            backup.Flush();
+                            try { WriteSettings(adapter.Id, desired, current, ref fallback); }
+                            catch
+                            {
+                                WriteSettings(adapter.Id, current, current, ref fallback);
+                                if (current[0] == saved[0] && current[1] == saved[1]) backup.DeleteValue(key);
+                                throw;
+                            }
+                        }
+                        else
+                        {
+                            WriteSettings(adapter.Id, saved, saved, ref fallback);
+                            backup.DeleteValue(key);
+                        }
+                        done.Add(adapter.Name);
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Write("DNS: " + adapter.Name + ": " + e.Message);
+                        failed.Add(new Dictionary<string, object> { { "name", adapter.Name }, { "error", e.Message } });
+                    }
+                }
             }
             if (done.Count > 0)
-                try { DnsFlushResolverCache(); } catch (Exception) { }
+                try { DnsFlushResolverCache(); } catch (EntryPointNotFoundException) { }
+            return new Dictionary<string, object> {
+                { "ok", true }, { "no_adapter", enable && targets.Count == 0 },
+                { "adapters", done }, { "failed", failed }, { "method", fallback ? "powershell" : "api" }
+            };
+        }
 
-            Dictionary<string, object> result = new Dictionary<string, object>();
-            result["ok"] = true;
-            result["no_adapter"] = targets.Count == 0;
-            result["adapters"] = done;
-            result["failed"] = failed;
-            return result;
+        static string[] ReadBackup(RegistryKey backup, string key)
+        {
+            string value = (string)backup.GetValue(key);
+            return value == null ? null : value.Split('|');
+        }
+
+        // NameServer содержит только ручные адреса. Полученные по DHCP
+        // адреса нельзя записывать обратно как статические.
+        static string Original(Guid id, bool ipv6)
+        {
+            string path = @"SYSTEM\CurrentControlSet\Services\" + (ipv6 ? "Tcpip6" : "Tcpip")
+                + @"\Parameters\Interfaces\" + id.ToString("B");
+            using (RegistryKey key = Registry.LocalMachine.OpenSubKey(path))
+            {
+                if (key == null) return "-";
+                return Normalize((string)key.GetValue("NameServer", ""));
+            }
+        }
+
+        static void WriteSettings(Guid id, string[] values, string[] available, ref bool fallback)
+        {
+            for (int i = 0; i < 2; i++)
+                if (available[i] != "-") WriteFamily(id, i == 1, values[i], ref fallback);
+        }
+
+        static void WriteFamily(Guid id, bool ipv6, string servers, ref bool fallback)
+        {
+            string before = Original(id, ipv6);
+            if (before == servers) return;
+            if (before == "-") throw new InvalidOperationException("Адаптер недоступен");
+            try
+            {
+                if (ApplyFamily(id, ipv6, servers) == null && Original(id, ipv6) == servers) return;
+            }
+            catch (EntryPointNotFoundException) { }
+            fallback = true;
+            // В команду попадают только GUID и проверенные числовые адреса.
+            List<string> values = new List<string>();
+            foreach (string address in servers.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                values.Add("'" + IPAddress.Parse(address).ToString() + "'");
+            string script = "$ErrorActionPreference='Stop'; $a=Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceGuid -eq [guid]'"
+                + id + "' }; if (!$a) { throw 'DNS' }; Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily "
+                + (ipv6 ? "IPv6" : "IPv4") + " | Set-DnsClientServerAddress "
+                + (values.Count == 0 ? "-ResetServerAddresses" : "-ServerAddresses @(" + string.Join(",", values) + ")");
+            ProcessStartInfo psi = new ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            using (Process process = Process.Start(psi))
+            {
+                if (!process.WaitForExit(30000))
+                {
+                    process.Kill();
+                    throw new System.TimeoutException("Windows не ответила вовремя");
+                }
+                if (process.ExitCode != 0 || Original(id, ipv6) != servers)
+                    throw new InvalidOperationException("Windows не применила DNS");
+            }
         }
 
         // null — на адаптере теперь ровно эти адреса этого семейства
@@ -2252,6 +2237,19 @@ try {
             // их некому — запуск winws висел бы. Режим наследует и сам winws.
             Native.SetErrorMode(Native.SEM_FAILCRITICALERRORS | Native.SEM_NOGPFAULTERRORBOX | Native.SEM_NOOPENFILEERRORBOX);
             string mode = args.Length > 0 ? args[0] : "";
+            if (mode == "--dns-direct")
+            {
+                Paths.Root = Paths.DefaultRoot();
+                Console.OutputEncoding = new UTF8Encoding(false);
+                DnsControl dns = new DnsControl();
+                try
+                {
+                    var reply = args.Length == 1 ? dns.Reset(null) : dns.Set(args[1].Split(','), 1);
+                    Console.WriteLine(new JavaScriptSerializer().Serialize(reply));
+                    return 0;
+                }
+                catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+            }
             if (mode == "--service")
             {
                 Paths.Root = Paths.DefaultRoot();

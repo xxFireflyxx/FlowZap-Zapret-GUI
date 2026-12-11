@@ -8,39 +8,28 @@ parameters.py (сразу после выбора новой активной п
 Контракт активной пары: она всегда config["dns"]["pairs"][0]. Выбор другой
 пары — это перестановка списка, а не отдельное поле вроде "active_pair".
 
-DNS ставится через PowerShell (модуль DnsClient), одним процессом на всю
-операцию. Раньше были netsh-вызовы с разбором текста «Подключён / Connected»:
-на других языках Windows интерфейсы не находились, DNS ставился и на
-виртуальные адаптеры (VPN, Hyper-V, VirtualBox), а ошибки netsh не
-проверялись — UI показывал «включено», даже если ничего не применилось.
-
-Кто меняет DNS (как и winws, см. core/zapret/runner.py):
-  * установлена фоновая служба FlowZap → она (FlowZap без прав
-    администратора); если FlowZap закроется или упадёт, служба сама сбросит DNS.
-    Служба (с версии 1.3.0) ставит DNS через Windows API, а этот же скрипт
-    PowerShell — только запасной путь, если API не сработал;
-  * службы нет, FlowZap от администратора → напрямую этим же скриптом;
-  * иначе — по действию пользователя предлагается установить службу.
+Служба и прямой запуск от администратора используют один механизм
+сохранения и восстановления DNS в FlowZapService.exe.
 
 Ни один из синхронных вызовов не создаёт свой фоновый поток — для UI есть
 apply_dns_async(), как и у остальных core-модулей.
 """
 
 import ipaddress
+import json
 import logging
 import subprocess
 import threading
 from pathlib import Path
 from typing import Callable, Optional, TypeVar
 
-from core.system import winproc
 from core.zapret import runner
 from core.service import client as service_client
 from core.service.client import ServiceError
 
 logger = logging.getLogger(__name__)
 
-_PS_TIMEOUT = 30
+_DNS_TIMEOUT = 45
 
 # Что включил пользователь (для retry_without_dns): пара или None — выключен;
 # _generation растёт при каждом переключении через apply_dns().
@@ -105,47 +94,9 @@ def _pair_addresses(pair: dict) -> list[str]:
     return result
 
 
-# Адаптеры: при включении — те, через которые идёт интернет (есть маршрут по
-# умолчанию: Wi-Fi, Ethernet, vEthernet внешнего коммутатора Hyper-V, VPN с
-# шлюзом); если таких нет — все включённые. При выключении — все включённые,
-# как и раньше: сбросить надо и там, где адрес мог остаться с прошлого раза.
-# Status и маршруты не переводятся — работает на любом языке Windows.
-_PS_SCRIPT = r"""
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-try {
-    $up = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' })
-    if ($up.Count -eq 0) { Write-Output 'NOADAPTER'; exit 0 }
-    $targets = $up
-    if (__ENABLE__) {
-        $gw = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0', '::/0' -ErrorAction SilentlyContinue |
-                Select-Object -ExpandProperty ifIndex -Unique)
-        $withGw = @($up | Where-Object { $gw -contains $_.ifIndex })
-        if ($withGw.Count -gt 0) { $targets = $withGw }
-    }
-    foreach ($a in $targets) {
-        try {
-            if (__ENABLE__) {
-                Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses @(__ADDRESSES__)
-            } else {
-                Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses
-            }
-            Write-Output ('OK|' + $a.Name)
-        } catch {
-            Write-Output ('ERR|' + $a.Name + '|' + $_.Exception.Message)
-        }
-    }
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-} catch {
-    Write-Output ('FATAL|' + $_.Exception.Message)
-    exit 1
-}
-"""
-
-
 def apply_dns(enable: bool, pair: dict | None, allow_install: bool = False,
               engine_dir: Optional[Path] = None) -> str:
-    """Включить DNS пары / сбросить на DHCP (см. _PS_SCRIPT, какие адаптеры).
+    """Включить DNS пары / восстановить прежние настройки.
     После смены чистит DNS-кэш Windows — иначе старые ответы живут ещё
     минуты. Возвращает пустую строку при успехе или текст ошибки для
     пользователя.
@@ -163,6 +114,12 @@ def apply_dns(enable: bool, pair: dict | None, allow_install: bool = False,
                 _active_pair = pair if enable else None
                 _generation += 1
     return error
+
+
+def has_active_dns() -> bool:
+    """Учитывает результат фоновой операции до обработки сигнала в интерфейсе."""
+    with _state_lock:
+        return _active_pair is not None
 
 
 def _restore_after_reconnect() -> None:
@@ -255,73 +212,50 @@ def _apply_via_service(enable: bool, pair: dict | None, addresses: list[str]) ->
     # Служба ставит DNS через Windows API (доли секунды), а если не вышло —
     # через PowerShell (до 30 с), поэтому ждём дольше обычных 20 с.
     try:
+        if "dns-restore" not in (service_client.session.status().get("features") or []):
+            return "Обновите фоновую службу в настройках FlowZap"
         if enable:
-            reply = service_client.session.request({"op": "dns-set", "servers": addresses}, timeout=45)
+            reply = service_client.session.request({"op": "dns-set", "servers": addresses}, timeout=_DNS_TIMEOUT)
         else:
-            reply = service_client.session.request({"op": "dns-reset"}, timeout=45)
+            reply = service_client.session.request({"op": "dns-reset"}, timeout=_DNS_TIMEOUT)
     except ServiceError as e:
         logger.error(f"DNS через службу: {e}")
         return str(e)
+    via = "через службу (PowerShell)" if reply.get("method") == "powershell" else "через службу"
+    return _dns_result(reply, enable, pair, addresses, via)
+
+
+def _apply_direct(enable: bool, pair: dict | None, addresses: list[str]) -> str:
+    cmd = [str(service_client.bundled_service_exe()), "--dns-direct"]
+    if enable:
+        cmd.append(",".join(addresses))
+    try:
+        result = subprocess.run(cmd, capture_output=True, timeout=_DNS_TIMEOUT,
+                                creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+        reply = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        logger.error(f"Ошибка DNS: {e}")
+        return "Не удалось изменить DNS — подробности в логе"
+    return _dns_result(reply, enable, pair, addresses, "напрямую")
+
+
+def _dns_result(reply: dict, enable: bool, pair: dict | None, addresses: list[str], via: str) -> str:
     if reply.get("no_adapter"):
-        logger.warning("DNS: нет включённых сетевых адаптеров")
         return "Нет активного сетевого подключения"
     done = reply.get("adapters") or []
     failed = [f.get("name", "?") for f in reply.get("failed") or []]
     for f in reply.get("failed") or []:
         logger.error(f"DNS: {f.get('name')}: {f.get('error')}")
-    via = "через службу (PowerShell)" if reply.get("method") == "powershell" else "через службу"
     return _summary(enable, pair, addresses, done, failed, via)
-
-
-def _apply_direct(enable: bool, pair: dict | None, addresses: list[str]) -> str:
-    script = (_PS_SCRIPT
-              .replace("__ENABLE__", "$true" if enable else "$false")
-              .replace("__ADDRESSES__", ", ".join(f"'{a}'" for a in addresses)))
-    try:
-        result = subprocess.run(
-            [winproc.system_exe("powershell.exe"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-Command", script],
-            capture_output=True, timeout=_PS_TIMEOUT,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-    except subprocess.TimeoutExpired:
-        logger.error(f"DNS: PowerShell не ответил за {_PS_TIMEOUT} с")
-        return "Windows не ответила вовремя — попробуйте ещё раз"
-    except Exception as e:
-        logger.error(f"Ошибка DNS: {e}")
-        return str(e)
-
-    out = result.stdout.decode("utf-8", errors="replace").splitlines()
-    done, failed = [], []
-    for line in (l.strip() for l in out):
-        if line == "NOADAPTER":
-            logger.warning("DNS: нет включённых сетевых адаптеров")
-            return "Нет активного сетевого подключения"
-        if line.startswith("OK|"):
-            done.append(line[3:])
-        elif line.startswith("ERR|"):
-            name, _, msg = line[4:].partition("|")
-            failed.append(name)
-            logger.error(f"DNS: {name}: {msg}")
-        elif line.startswith("FATAL|"):
-            logger.error(f"DNS: {line[6:]}")
-            return "Не удалось изменить DNS — подробности в логе"
-
-    if result.returncode != 0 and not done:
-        err = result.stderr.decode("cp866", errors="replace").strip()
-        logger.error(f"DNS: PowerShell вернул {result.returncode}: {err}")
-        return "Не удалось изменить DNS — подробности в логе"
-
-    return _summary(enable, pair, addresses, done, failed, "напрямую")
 
 
 def _summary(enable: bool, pair: dict | None, addresses: list[str],
              done: list[str], failed: list[str], via: str) -> str:
     what = f"DNS установлен {via}: {(pair or {}).get('name', '?')} ({', '.join(addresses)})" if enable \
-        else f"DNS сброшен на DHCP {via}"
+        else f"Прежние настройки DNS восстановлены {via}"
     logger.info(f"{what} | Адаптеры: {', '.join(done) or '—'}"
                 + (f" | Ошибка: {', '.join(failed)}" if failed else ""))
-    if failed and not done:
+    if failed and (not done or not enable):
         return f"Не удалось изменить DNS на адаптере: {', '.join(failed)}"
     return ""
 
@@ -353,7 +287,7 @@ def retry_without_dns(attempt: Callable[[], T], should_retry: Callable[[Exceptio
     """Загрузка с GitHub через сторонний DNS часто упирается в лимит
     запросов: у DNS-прокси один IP на многих пользователей. Поэтому: сначала
     attempt() как есть; не удалось (should_retry(ошибка)) и DNS включён
-    FlowZap — DNS на время повтора сбрасывается на автоматический (через
+    FlowZap — DNS на время повтора возвращается к прежним настройкам (через
     службу это доли секунды) и включается обратно. Если пользователь сам
     переключил DNS за это время — обратно не включаем. Несколько загрузок
     сразу (проверка FlowZap, zapret и TG Proxy) повторяют в одно общее
@@ -371,7 +305,10 @@ def retry_without_dns(attempt: Callable[[], T], should_retry: Callable[[Exceptio
             raise
         first = e
     (log or logger.info)("С включённым DNS не удалось скачать — повторяю без него")
-    with _bypass_lock:
+    with _apply_lock, _bypass_lock:
+        with _state_lock:
+            if generation != _generation:
+                raise first
         if _bypass_users == 0:
             error = _set_dns(False, None)
             if error:
@@ -386,7 +323,7 @@ def retry_without_dns(attempt: Callable[[], T], should_retry: Callable[[Exceptio
         return result
     finally:
         _bypass.active = False
-        with _bypass_lock:
+        with _apply_lock, _bypass_lock:
             _bypass_users -= 1
             if _bypass_users == 0:
                 with _state_lock:
