@@ -78,7 +78,10 @@ class TabButton(QAbstractButton):
         self.update()
         super().leaveEvent(event)
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
+        # При обновлении гирлянды затронута лишь пустая кромка кнопки.
+        if event.rect().bottom() < 4:
+            return
         pal = theme.palette
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
