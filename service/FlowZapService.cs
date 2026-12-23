@@ -63,8 +63,8 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("FlowZap Service")]
 [assembly: AssemblyDescription("Фоновая служба FlowZap: запуск обхода и системные настройки")]
 [assembly: AssemblyProduct("FlowZap")]
-[assembly: AssemblyVersion("1.5.3.0")]
-[assembly: AssemblyFileVersion("1.5.3.0")]
+[assembly: AssemblyVersion("1.5.4.0")]
+[assembly: AssemblyFileVersion("1.5.4.0")]
 
 namespace FlowZap.Service
 {
@@ -72,7 +72,7 @@ namespace FlowZap.Service
     {
         public const string ServiceName = "FlowZapService";
         public const string DisplayName = "FlowZap Service";
-        public const string Version = "1.5.3";
+        public const string Version = "1.5.4";
         public const int Protocol = 1;
         // Файлы пресета (списки, .bin) — сейчас около 2 МБ; сообщение — они в base64
         public const int MaxRequestBytes = 16 * 1024 * 1024;
@@ -1823,6 +1823,12 @@ namespace FlowZap.Service
                 {
                     diagnostics.Add(ni.Name + " (" + ni.NetworkInterfaceType + ") | пропущен: "
                         + (ni.OperationalStatus != OperationalStatus.Up ? "состояние " + ni.OperationalStatus : "служебный интерфейс"));
+                    continue;
+                }
+                if (ni.Name.IndexOf("Radmin VPN", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    ni.Description.IndexOf("Radmin VPN", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    diagnostics.Add(ni.Name + " | пропущен: адаптер Radmin VPN");
                     continue;
                 }
                 Guid id;
