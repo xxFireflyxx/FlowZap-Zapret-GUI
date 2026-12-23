@@ -197,10 +197,15 @@ def set_beta_channel(enabled: bool) -> None:
         logger.info("Бета-канал: FlowZap видит и пре-релизы")
 
 
-def version_key(tag: str) -> tuple[int, ...]:
+def version_key(tag: str) -> tuple[tuple[int, ...], bool, int]:
     import re
-    m = re.match(r"\s*[vV]?(\d+(?:\.\d+)*)", tag or "")
-    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+    text = (tag or "").strip()
+    match = re.match(r"[vV]?(\d+(?:\.\d+)*)", text)
+    if not match:
+        return (), False, 0
+    version = tuple(int(part) for part in match[1].split("."))
+    beta = re.fullmatch(r"-beta\.(\d+)", text[match.end():], re.IGNORECASE)
+    return version, beta is None, int(beta[1]) if beta else 0
 
 
 def _newest_including_prereleases(repo: str) -> dict:
