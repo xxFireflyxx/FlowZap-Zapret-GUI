@@ -27,6 +27,7 @@ from ui.widgets.navigation import TabBar
 from ui.widgets.popup import open_options
 from ui.widgets.aurora import AuroraBackground
 from ui.widgets.garland import GarlandHeader
+from ui.widgets.winter_visit import WinterVisit
 from core.updates.app import find_exe_asset
 from core.updates.releases import FLOWZAP_REPO, get_latest_release
 from core.updates.tgproxy import TG_PROXY_REPO, get_installed_tg_proxy_version
@@ -281,6 +282,7 @@ class MainWindow(QMainWindow):
             theme.aurora = aurora
             theme.apply(QApplication.instance())
         self.aurora.set_effects(aurora, animations)
+        self._winter_visit.reset()
         self._topbar.update()
 
     def changeEvent(self, event) -> None:
@@ -439,6 +441,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.stack, stretch=1)
 
         self.setCentralWidget(central)
+        self._winter_visit = WinterVisit(
+            self.dashboard, _asset_path(self.root, "winter-sleigh.png"))
 
     def _build_topbar(self) -> GarlandHeader:
         """Шапка: логотип слева, вкладки по центру, права администратора справа.
