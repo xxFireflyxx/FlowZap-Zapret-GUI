@@ -16,6 +16,8 @@ import re
 import time
 from pathlib import Path
 
+from ui.i18n import set_localized, set_text, tr, variants
+from ui.operation_text import operation_text
 from PySide6.QtCore import QSize, Qt, Signal, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -55,8 +57,8 @@ _QUIT_DELAY_MS = 2000   # пауза перед выходом после усп
 _QUIT_WAIT_INSTALLS_SEC = 80
 
 
-_CORE_MISSING = "Не установлен — скачается при установке или первом запуске обхода"
-_TG_MISSING = "Не установлен — скачается при установке или первом включении"
+_CORE_MISSING = tr("Не установлен — скачается при установке или первом запуске обхода")
+_TG_MISSING = tr("Не установлен — скачается при установке или первом включении")
 
 
 def gui_update_available(current: str, tag: str) -> bool:
@@ -90,7 +92,8 @@ class _CoreButton(QPushButton):
     """Ширина по самой длинной подписи с учётом текущей темы Qt."""
 
     def __init__(self, text: str, captions: tuple[str, ...], variant: str | None = None):
-        super().__init__(text)
+        super().__init__()
+        set_text(self, text)
         self._captions = captions
         self.setCursor(Qt.PointingHandCursor)
         if variant:
@@ -102,7 +105,8 @@ class _CoreButton(QPushButton):
         option = QStyleOptionButton()
         self.initStyleOption(option)
         metrics = option.fontMetrics
-        option.text = max(self._captions, key=metrics.horizontalAdvance)
+        captions = [variant for text in self._captions for variant in variants(text)]
+        option.text = max(captions, key=metrics.horizontalAdvance)
         contents = QSize(metrics.horizontalAdvance(option.text), metrics.height())
         return self.style().sizeFromContents(QStyle.ContentsType.CT_PushButton, option, contents, self)
 
@@ -124,7 +128,7 @@ class _UpdateCard(QFrame):
         self.setObjectName("tile")
         self.setProperty("active", False)
         self._description = description
-        self._action = "Обновить"
+        self._action = tr("Обновить")
         self.updating = False
 
         self.badge = CircleBadge(glyph, 46)
@@ -132,11 +136,11 @@ class _UpdateCard(QFrame):
         self.status_label = label(description, role="muted", wrap=True)
 
         if action_captions:
-            self.btn_check = _CoreButton("Проверить", action_captions)
-            self.btn_update = _CoreButton("Обновить", action_captions, variant="primary")
+            self.btn_check = _CoreButton(tr("Проверить"), action_captions)
+            self.btn_update = _CoreButton(tr("Обновить"), action_captions, variant="primary")
         else:
-            self.btn_check = button("Проверить")
-            self.btn_update = button("Обновить", variant="primary")
+            self.btn_check = button(tr("Проверить"))
+            self.btn_update = button(tr("Обновить"), variant="primary")
         for b in (self.btn_check, self.btn_update):
             b.setMinimumWidth(130)
             b.setMinimumHeight(40)
@@ -173,7 +177,7 @@ class _UpdateCard(QFrame):
         notes.setContentsMargins(16, 12, 16, 12)
         notes.setSpacing(6)
         notes_head = QHBoxLayout()
-        notes_head.addWidget(label("Что нового", role="strong"))
+        notes_head.addWidget(label(tr("Что нового"), role="strong"))
         notes_head.addStretch(1)
         self.notes_link = label("", role="hint")
         self.notes_link.setCursor(Qt.PointingHandCursor)
@@ -193,27 +197,27 @@ class _UpdateCard(QFrame):
         layout.addWidget(self.notes_box)
 
     def set_version(self, text: str) -> None:
-        self.version_label.setText(text)
+        set_text(self.version_label, text)
 
     def set_action_text(self, text: str) -> None:
         """«Обновить» или «Установить» (компонент ещё не установлен)."""
         self._action = text
-        self.btn_update.setText(text)
+        set_text(self.btn_update, text)
 
     def set_status(self, text: str, kind: str = "secondary") -> None:
-        self.status_label.setText(text)
+        set_text(self.status_label, text)
         set_tone(self.status_label, self._TONES.get(kind))
 
     def set_notes(self, body: str, url: str = "") -> None:
         text = _release_notes(body)
         self._notes_url = url
-        self.notes_text.setText(text)
-        self.notes_link.setText("Полностью на GitHub ↗" if url else "")
+        set_text(self.notes_text, text)
+        set_text(self.notes_link, tr("Полностью на GitHub ↗") if url else "")
         self.notes_box.setVisible(bool(text))
 
     def set_checking(self, checking: bool) -> None:
         self.btn_check.setEnabled(not checking)
-        self.btn_check.setText("Проверка…" if checking else "Проверить")
+        set_text(self.btn_check, tr("Проверка…") if checking else tr("Проверить"))
         if checking:
             self.set_update_enabled(False)
 
@@ -221,8 +225,8 @@ class _UpdateCard(QFrame):
         self.updating = updating
         self.btn_check.setEnabled(not updating)
         self.btn_update.setEnabled(not updating)
-        busy = "Устанавливаю…" if self._action == "Установить" else "Обновляю…"
-        self.btn_update.setText(busy if updating else self._action)
+        busy = tr("Устанавливаю…") if self._action == tr("Установить") else tr("Обновляю…")
+        set_text(self.btn_update, busy if updating else self._action)
         self.progress.setVisible(updating)
 
     def set_update_enabled(self, enabled: bool) -> None:
@@ -238,7 +242,7 @@ class _UpdateCard(QFrame):
     def set_not_installed(self, hint: str) -> None:
         """Компонент не установлен: сразу «Установить». Это не обновление —
         карточка не подсвечивается и «Что нового» не показывается."""
-        self.set_action_text("Установить")
+        self.set_action_text(tr("Установить"))
         self.set_status(hint, "secondary")
         self.btn_update.setEnabled(True)
         self.btn_update.setVisible(True)
@@ -276,33 +280,33 @@ class UpdatesTab(QWidget):
         self._core_previous_version = ""
         self._tg_resume = False           # вернуть ли TG Proxy после обновления
 
-        self._gui = _UpdateCard("FlowZap", "Это приложение", Glyph.MONITOR)
-        core_captions = ("Проверить", "Проверка…", "Обновить", "Обновляю…", "Установить",
-                         "Устанавливаю…", *(f"Установить {v}" for v in SUPPORTED_CORE_VERSIONS))
-        self._core = _UpdateCard("zapret Core", "Движок обхода и пресеты от Flowseal", Glyph.SHIELD,
+        self._gui = _UpdateCard("FlowZap", tr("Это приложение"), Glyph.MONITOR)
+        core_captions = (tr("Проверить"), tr("Проверка…"), tr("Обновить"), tr("Обновляю…"), tr("Установить"),
+                         tr("Устанавливаю…"), *(tr("Установить {0}", v) for v in SUPPORTED_CORE_VERSIONS))
+        self._core = _UpdateCard("zapret Core", tr("Движок обхода и пресеты от Flowseal"), Glyph.SHIELD,
                                  action_captions=core_captions)
         self._selected_core_version = SUPPORTED_CORE_VERSIONS[0]
         self._available_core_versions = SUPPORTED_CORE_VERSIONS
-        latest_caption = "Последняя совместимая  ▾"
+        latest_caption = tr("Последняя совместимая  ▾")
         self._core_versions = _CoreButton(latest_caption,
                                           (latest_caption, *(f"{v}  ▾" for v in SUPPORTED_CORE_VERSIONS)))
         self._core.action_row.insertWidget(self._core.action_row.indexOf(self._core.btn_check),
                                            self._core_versions, alignment=Qt.AlignVCenter)
         self._core_versions.clicked.connect(self._open_core_versions)
-        self._tg = _UpdateCard("Telegram Proxy", "Прокси для Telegram", Glyph.SEND)
+        self._tg = _UpdateCard("Telegram Proxy", tr("Прокси для Telegram"), Glyph.SEND)
         self._cards = {"gui": self._gui, "core": self._core, "tg": self._tg}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        page = Page("Обновления", "Версии FlowZap, zapret и Telegram Proxy")
+        page = Page(tr("Обновления"), tr("Версии FlowZap, zapret и Telegram Proxy"))
         root.addWidget(page)
-        self._sw_auto = Switch("Проверять автоматически")
-        self._sw_auto.setToolTip("При запуске и раз в 3 часа; новое отмечается точкой на вкладке")
+        self._sw_auto = Switch(tr("Проверять автоматически"))
+        set_localized(self._sw_auto, "setToolTip", tr("При запуске и раз в 3 часа; новое отмечается точкой на вкладке"))
         self._sw_auto.setChecked(self._config.get("updater", {}).get("check_on_start", True))
         self._sw_auto.clicked.connect(self._on_autocheck_toggled)
         page.header_actions.addWidget(self._sw_auto, alignment=Qt.AlignVCenter)
         page.header_actions.addSpacing(12)
-        self._btn_check_all = button("Проверить все")
+        self._btn_check_all = button(tr("Проверить все"))
         self._btn_check_all.setMinimumHeight(40)
         self._btn_check_all.clicked.connect(self._check_all)
         page.header_actions.addWidget(self._btn_check_all, alignment=Qt.AlignVCenter)
@@ -348,14 +352,14 @@ class UpdatesTab(QWidget):
             (self._core, self._core_installed_version(), _CORE_MISSING),
             (self._tg, self._tg_installed_version(), _TG_MISSING),
         ):
-            card.set_version(installed or "не установлен")
+            card.set_version(installed or tr("не установлен"))
             if card.updating:
                 continue
             if not installed:
                 card.set_not_installed(hint)
-            elif card.btn_update.isVisible() and card.btn_update.text() == "Установить":
+            elif card.btn_update.isVisible() and card._action == "Установить":
                 # Был «не установлен», а теперь стоит — обычная карточка с «Проверить»
-                card.set_action_text("Обновить")
+                card.set_action_text(tr("Обновить"))
                 card.set_update_enabled(False)
                 card.set_status(card._description, "muted")
 
@@ -366,7 +370,7 @@ class UpdatesTab(QWidget):
     def _tg_installed_version(self) -> str:
         if not is_installed(self._tg_dir):
             return ""
-        return get_installed_tg_proxy_version(self._tg_dir) or "установлен"
+        return get_installed_tg_proxy_version(self._tg_dir) or tr("установлен")
 
     def apply_background_check(self, releases: dict) -> None:
         """Результаты фоновой проверки из MainWindow — в карточки. Пропускаем
@@ -388,21 +392,21 @@ class UpdatesTab(QWidget):
          "tg": self._apply_tg_check}[block](release)
 
     def _on_progress(self, block: str, message: str) -> None:
-        self._cards[block].set_status(message, "muted")
+        self._cards[block].set_status(operation_text(message), "muted")
 
     def _on_finished(self, block: str, ok: bool, message: str) -> None:
         if self._dashboard is not None and self._dashboard._shutting_down:
             return
         {"gui": self._on_gui_done,
          "core": self._on_core_done,
-         "tg": self._on_tg_done}[block](ok, message)
+         "tg": self._on_tg_done}[block](ok, operation_text(message))
         if ok and block in ("core", "tg"):
             self.updated.emit(block)
 
     def _start_check(self, block: str, repo: str) -> None:
         card = self._cards[block]
         card.set_checking(True)
-        card.set_status("Проверка обновлений…", "secondary")
+        card.set_status(tr("Проверка обновлений…"), "secondary")
         check_release_async(repo, lambda release: self._releaseChecked.emit(block, release))
 
     def _callbacks(self, block: str) -> dict:
@@ -426,24 +430,24 @@ class UpdatesTab(QWidget):
         c = self._gui
         c.set_checking(False)
         if not release:
-            c.set_status("Ошибка соединения. Попробуйте позже.", "error")
+            c.set_status(tr("Ошибка соединения. Попробуйте позже."), "error")
             return
         tag = release.get("tag_name", "?")
         if not gui_update_available(GUI_VERSION, tag):
-            c.set_status("✓ Актуальная версия", "ok")
+            c.set_status(tr("✓ Актуальная версия"), "ok")
             return
         if find_exe_asset(release) is None:
-            c.set_status(f"Версия {tag} есть, но файл релиза ещё не добавлен.", "error")
+            c.set_status(tr("Версия {0} есть, но файл релиза ещё не добавлен.", tag), "error")
             return
         # Пре-релиз видит только бета-канал ([updater] beta = true)
-        pre = " (пре-релиз)" if release.get("prerelease") else ""
-        c.set_status(f"Доступна версия {tag}{pre}", "warn")
+        pre = tr(" (пре-релиз)") if release.get("prerelease") else ""
+        c.set_status(tr("Доступна версия {0}{1}", tag, pre), "warn")
         c.set_update_enabled(True)
         c.set_notes(release.get("body", ""), release.get("html_url", ""))
 
     def _update_gui(self) -> None:
         self._gui.set_updating(True)
-        self._gui.set_status("Начинаем загрузку…", "muted")
+        self._gui.set_status(tr("Начинаем загрузку…"), "muted")
         # Через фоновую службу (с 1.1.2 — у всех); нет службы 1.4.0 или она
         # отказала — скриптом PowerShell. Выключить: via_service = false в
         # [updater] config.toml (в интерфейсе нет — на случай проблем)
@@ -454,7 +458,7 @@ class UpdatesTab(QWidget):
         c = self._gui
         c.set_updating(False)
         if ok:
-            c.set_status(f"✓ {message}", "ok")
+            c.set_status("✓ " + message, "ok")
             c.set_update_enabled(False)
             # Новая версия запустится сама — и включит обход, если он работал
             if self._dashboard is not None:
@@ -482,15 +486,15 @@ class UpdatesTab(QWidget):
 
     def _open_core_versions(self) -> None:
         latest = SUPPORTED_CORE_VERSIONS[0]
-        options = [(v, f"Последняя совместимая · {v}" if v == latest else v, "", None)
+        options = [(v, tr("Последняя совместимая · {0}", v) if v == latest else v, "", None)
                    for v in self._available_core_versions]
         open_options(self._core_versions, options, self._selected_core_version,
                      self._select_core_version, width=260)
 
     def _select_core_version(self, version: str) -> None:
         self._selected_core_version = version
-        title = "Последняя совместимая" if version == SUPPORTED_CORE_VERSIONS[0] else version
-        self._core_versions.setText(f"{title}  ▾")
+        title = tr("Последняя совместимая") if version == SUPPORTED_CORE_VERSIONS[0] else version
+        set_text(self._core_versions, title + "  ▾")
         self._sync_core_action()
 
     def _sync_core_action(self, _index: int = 0) -> None:
@@ -502,8 +506,8 @@ class UpdatesTab(QWidget):
         can_install = not _same_version(installed, selected)
         c.set_update_enabled(can_install or not _same_version(installed, SUPPORTED_CORE_VERSIONS[0]))
         c.btn_update.setEnabled(can_install)
-        c.set_action_text("Обновить" if selected == SUPPORTED_CORE_VERSIONS[0] and installed
-                          else f"Установить {selected}")
+        c.set_action_text(tr("Обновить") if selected == SUPPORTED_CORE_VERSIONS[0] and installed
+                          else tr("Установить {0}", selected))
 
     def _apply_core_check(self, release) -> None:
         c = self._core
@@ -514,13 +518,13 @@ class UpdatesTab(QWidget):
             c.set_status(_CORE_MISSING)
             return
         if not release:
-            c.set_status("Ошибка соединения. Попробуйте позже.", "error")
+            c.set_status(tr("Ошибка соединения. Попробуйте позже."), "error")
             return
         latest = SUPPORTED_CORE_VERSIONS[0]
         if _same_version(installed, latest):
-            c.set_status("✓ Актуальная версия", "ok")
+            c.set_status(tr("✓ Актуальная версия"), "ok")
         else:
-            c.set_status(f"Доступна версия {latest}", "warn")
+            c.set_status(tr("Доступна версия {0}", latest), "warn")
         if _same_version(latest, release.get("tag_name", "")):
             c.set_notes(release.get("body", ""), release.get("html_url", ""))
 
@@ -531,13 +535,13 @@ class UpdatesTab(QWidget):
         # себя, а из-за самого обновления (см. DashboardTab.is_testing_presets).
         if self._dashboard is not None and self._dashboard.is_testing_presets:
             self._core.set_status(
-                "Сейчас идёт проверка пресетов — дождитесь её окончания и повторите.", "warn"
+                tr("Сейчас идёт проверка пресетов — дождитесь её окончания и повторите."), "warn"
             )
             return
         if core_installing():
             # Ставится с главной (первое включение обхода) — вторая установка
             # в ту же папку отказала бы с ошибкой
-            self._core.set_status("zapret уже устанавливается — дождитесь окончания.", "warn")
+            self._core.set_status(tr("zapret уже устанавливается — дождитесь окончания."), "warn")
             return
         # winws.exe держит файлы Core и драйвер WinDivert — запущенный zapret
         # останавливаем, когда архив уже скачан (в фоновом потоке установки:
@@ -555,7 +559,7 @@ class UpdatesTab(QWidget):
             stop = self._manager.stop
         self._core.set_updating(True)
         self._core_versions.setEnabled(False)
-        self._core.set_status("Начинаем загрузку…", "muted")
+        self._core.set_status(tr("Начинаем загрузку…"), "muted")
         if self._dashboard is not None:
             self._dashboard.set_component_updating("core", True)
         download_and_install_core(
@@ -572,8 +576,8 @@ class UpdatesTab(QWidget):
         if self._dashboard is not None:
             self._dashboard.set_component_updating("core", False)
         if ok:
-            c.set_version(self._core_installed_version() or "не установлен")
-            c.set_action_text("Обновить")
+            c.set_version(self._core_installed_version() or tr("не установлен"))
+            c.set_action_text(tr("Обновить"))
             c.set_update_enabled(False)
             current = self._core_installed_version()
             changed_generation = bool(self._core_previous_version) and (
@@ -592,9 +596,9 @@ class UpdatesTab(QWidget):
         extra = self._resume_zapret()
         self._sync_core_action()
         if ok:
-            c.set_status(f"✓ {message}{extra}", "ok")
+            c.set_status("✓ " + message + extra, "ok")
         else:
-            c.set_status(f"{message}{extra}", "error")
+            c.set_status(message + extra, "error")
 
     def _resume_zapret(self) -> str:
         bat, self._core_resume_bat = self._core_resume_bat, None
@@ -602,10 +606,10 @@ class UpdatesTab(QWidget):
             return ""     # не работал до обновления (или пользователь уже запустил сам)
         bat = Path(bat)
         if not bat.exists():
-            return f" Пресет «{bat.stem}» в новой версии Core не найден — запустите zapret вручную."
+            return tr(" Пресет «{0}» в новой версии Core не найден — запустите zapret вручную.", bat.stem)
         # Результат запуска покажет плитка обхода на главной (ошибка — красным)
         self._manager.start_async(bat_path=bat)
-        return f" Пресет «{bat.stem}» запускается снова."
+        return tr(" Пресет «{0}» запускается снова.", bat.stem)
 
     # ── TG WS Proxy ──────────────────────────────────────────────────────
 
@@ -620,20 +624,20 @@ class UpdatesTab(QWidget):
             c.set_not_installed(_TG_MISSING)
             return
         if not release:
-            c.set_status("Ошибка соединения. Попробуйте позже.", "error")
+            c.set_status(tr("Ошибка соединения. Попробуйте позже."), "error")
             return
         tag = release.get("tag_name", "?")
         if _same_version(installed, tag):
-            c.set_status("✓ Актуальная версия", "ok")
+            c.set_status(tr("✓ Актуальная версия"), "ok")
             return
-        c.set_status(f"Доступна версия {tag}", "warn")
-        c.set_action_text("Обновить")
+        c.set_status(tr("Доступна версия {0}", tag), "warn")
+        c.set_action_text(tr("Обновить"))
         c.set_update_enabled(True)
         c.set_notes(release.get("body", ""), release.get("html_url", ""))
 
     def _update_tg(self) -> None:
         if tg_installing():
-            self._tg.set_status("Telegram Proxy уже устанавливается — дождитесь окончания.", "warn")
+            self._tg.set_status(tr("Telegram Proxy уже устанавливается — дождитесь окончания."), "warn")
             return
         self._tg.set_updating(True)
         self._tg_resume = self._dashboard.tg_proxy_running
@@ -644,7 +648,7 @@ class UpdatesTab(QWidget):
         # работающего сервера лучше не подменять: останавливаем через Dashboard
         # (тумблер «TG Proxy» там остаётся синхронным), качаем после остановки
         # и включаем обратно.
-        self._tg.set_status("Останавливаю Telegram Proxy…", "muted")
+        self._tg.set_status(tr("Останавливаю Telegram Proxy…"), "muted")
         self._dashboard.set_tg_proxy(False, on_done=self._on_tg_stopped)
 
     def _on_tg_stopped(self, running: bool, error: str) -> None:
@@ -654,14 +658,14 @@ class UpdatesTab(QWidget):
             self._tg_resume = False
             self._tg.set_updating(False)
             self._tg.set_update_enabled(True)
-            self._tg.set_status(error or "Не удалось остановить Telegram Proxy.", "error")
+            self._tg.set_status(operation_text(error) or tr("Не удалось остановить Telegram Proxy."), "error")
             return
         self._download_tg()
 
     def _download_tg(self) -> None:
         if self._dashboard._shutting_down:
             return
-        self._tg.set_status("Начинаем загрузку…", "muted")
+        self._tg.set_status(tr("Начинаем загрузку…"), "muted")
         # Тумблер на главной ждёт конца: иначе прокси включили бы посреди замены файлов
         self._dashboard.set_component_updating("tg", True)
         download_and_install_tg_proxy(self._tg_dir, **self._callbacks("tg"))
@@ -673,9 +677,9 @@ class UpdatesTab(QWidget):
         c.set_updating(False)
         self._dashboard.set_component_updating("tg", False)
         if ok:
-            c.set_version(self._tg_installed_version() or "установлен")
-            c.set_status(f"✓ {message}", "ok")
-            c.set_action_text("Обновить")
+            c.set_version(self._tg_installed_version() or tr("установлен"))
+            c.set_status("✓ " + message, "ok")
+            c.set_action_text(tr("Обновить"))
             c.set_update_enabled(False)
         elif not self._tg_installed_version():
             c.set_not_installed(_TG_MISSING)

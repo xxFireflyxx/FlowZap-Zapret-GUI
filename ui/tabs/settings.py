@@ -19,6 +19,8 @@ import sys
 import threading
 from pathlib import Path
 
+from ui.i18n import localized, original_text, set_localized, set_text, tr
+from ui.operation_text import operation_text
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -80,7 +82,7 @@ class _ThemeSwatch(QAbstractButton):
         self.key = key
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip(THEME_NAMES[key])
+        set_localized(self, "setToolTip", THEME_NAMES[key])
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
     def sizeHint(self) -> QSize:
@@ -146,7 +148,7 @@ class _ThemeSwatch(QAbstractButton):
         painter.setFont(font)
         painter.setPen(QColor(cur.text_primary if self.isChecked() else cur.text_secondary))
         text_rect = QRectF(0, 82, w, h - 82)
-        painter.drawText(text_rect, Qt.AlignHCenter | Qt.AlignVCenter, THEME_NAMES[self.key])
+        painter.drawText(text_rect, Qt.AlignHCenter | Qt.AlignVCenter, localized(THEME_NAMES[self.key]))
 
 
 class SettingsTab(QWidget):
@@ -207,7 +209,7 @@ class SettingsTab(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        page = Page("Настройки", "Всё сохраняется сразу")
+        page = Page(tr("Настройки"), tr("Всё сохраняется сразу"))
         # Каскад: группы разной высоты в двух колонках — вся страница всплывает целиком
         self.setProperty("cascade", "together")
         root.addWidget(page)
@@ -222,11 +224,11 @@ class SettingsTab(QWidget):
         page.body.addLayout(columns)
 
         # ── Запуск и окно ──
-        launch, body = _group("ЗАПУСК И ОКНО")
+        launch, body = _group(tr("ЗАПУСК И ОКНО"))
         self._sw_win = Switch()
         self._sw_win.clicked.connect(self._on_win_clicked)
         self._row_win = SettingRow(
-            "Запускать вместе с Windows", "Без запроса прав администратора при входе", self._sw_win)
+            tr("Запускать вместе с Windows"), tr("Без запроса прав администратора при входе"), self._sw_win)
 
         self._sw_zapret = Switch()
         self._sw_zapret.setChecked(zapret_cfg.get("autostart", False))
@@ -246,12 +248,12 @@ class SettingsTab(QWidget):
 
         rows = [
             self._row_win,
-            SettingRow("Сразу в трей при запуске с Windows", "Без окна — что включено, видно на значке в трее",
+            SettingRow(tr("Сразу в трей при запуске с Windows"), tr("Без окна — что включено, видно на значке в трее"),
                        self._sw_start_tray),
-            SettingRow("Включать обход при запуске", "С последним выбранным пресетом", self._sw_zapret),
-            SettingRow("Восстанавливать DNS и Telegram Proxy", "Если они были включены при выходе", self._sw_restore),
-            SettingRow("Сворачивать в трей при закрытии",
-                       "Крестик прячет окно, обход продолжает работать", self._sw_tray),
+            SettingRow(tr("Включать обход при запуске"), tr("С последним выбранным пресетом"), self._sw_zapret),
+            SettingRow(tr("Восстанавливать DNS и Telegram Proxy"), tr("Если они были включены при выходе"), self._sw_restore),
+            SettingRow(tr("Сворачивать в трей при закрытии"),
+                       tr("Крестик прячет окно, обход продолжает работать"), self._sw_tray),
         ]
         for i, row in enumerate(rows):
             if i:
@@ -260,7 +262,7 @@ class SettingsTab(QWidget):
         left.addWidget(launch)
 
         # ── Оформление ──
-        look, body = _group("ОФОРМЛЕНИЕ", "Тема применяется сразу")
+        look, body = _group(tr("ОФОРМЛЕНИЕ"), tr("Тема применяется сразу"))
         # Две строки по три: в одну строку шесть образцов узкие — «Персиковая» не влезала
         swatches = QGridLayout()
         swatches.setHorizontalSpacing(12)
@@ -285,49 +287,50 @@ class SettingsTab(QWidget):
         self._sw_anim.clicked.connect(self._on_effects_clicked)
         body.addWidget(divider())
         body.addWidget(SettingRow(
-            "Северное сияние на фоне",
-            "Цветные пятна медленно плавают за карточками. В трее не работает", self._sw_aurora))
+            tr("Северное сияние на фоне"),
+            tr("Цветные пятна медленно плавают за карточками. В трее не работает"), self._sw_aurora))
         body.addWidget(divider())
         body.addWidget(SettingRow(
-            "Анимации интерфейса",
-            "Волна от переключателей, плавные вкладки и появление, живая полоса проверки", self._sw_anim))
+            tr("Анимации интерфейса"),
+            tr("Волна от переключателей, плавные вкладки и появление, живая полоса проверки"), self._sw_anim))
         left.addWidget(look)
         left.addStretch(1)
 
         # ── Фоновая служба ──
-        service, body = _group("ФОНОВАЯ СЛУЖБА")
-        self._btn_service = button("Установить")
+        service, body = _group(tr("ФОНОВАЯ СЛУЖБА"))
+        self._btn_service = button(tr("Установить"))
         self._btn_service.setMinimumWidth(140)
         self._btn_service.clicked.connect(self._on_service_clicked)
-        self._row_service = SettingRow("FlowZap Service", "Проверяю…", self._btn_service)
+        self._row_service = SettingRow("FlowZap Service", tr("Проверяю…"), self._btn_service)
         body.addWidget(self._row_service)
         body.addWidget(label(
-            "Включает обход и DNS без прав администратора у самого FlowZap. Ставится один раз — "
-            "Windows спросит разрешение", role="hint", wrap=True))
-        self._btn_admin = button("Запустить FlowZap от администратора", variant="link")
-        self._btn_admin.setToolTip("Запасной вариант, если служба не устанавливается: обход запускается напрямую")
+            tr(
+                "Включает обход и DNS без прав администратора у самого FlowZap. Ставится один раз — "
+                "Windows спросит разрешение"), role="hint", wrap=True))
+        self._btn_admin = button(tr("Запустить FlowZap от администратора"), variant="link")
+        set_localized(self._btn_admin, "setToolTip", tr("Запасной вариант, если служба не устанавливается: обход запускается напрямую"))
         self._btn_admin.clicked.connect(self._on_relaunch_admin_clicked)
         body.addWidget(self._btn_admin, alignment=Qt.AlignLeft)
         right.addWidget(service)
 
         # ── Прочее ──
-        misc, body = _group("ПРОЧЕЕ")
-        self._btn_shortcut = button("Создать")
+        misc, body = _group(tr("ПРОЧЕЕ"))
+        self._btn_shortcut = button(tr("Создать"))
         self._btn_shortcut.setMinimumWidth(140)
         self._btn_shortcut.clicked.connect(self._on_shortcut_clicked)
-        self._row_shortcut = SettingRow("Ярлык на рабочем столе", "Быстрый запуск FlowZap", self._btn_shortcut)
+        self._row_shortcut = SettingRow(tr("Ярлык на рабочем столе"), tr("Быстрый запуск FlowZap"), self._btn_shortcut)
         body.addWidget(self._row_shortcut)
         body.addWidget(divider())
-        self._btn_logs = button("Открыть папку")
+        self._btn_logs = button(tr("Открыть папку"))
         self._btn_logs.setMinimumWidth(140)
-        self._btn_logs.setToolTip("Откроется папка logs с выделенным flowzap.log")
+        set_localized(self._btn_logs, "setToolTip", tr("Откроется папка logs с выделенным flowzap.log"))
         self._btn_logs.clicked.connect(self._open_logs_folder)
         body.addWidget(SettingRow(
-            "Логи", "Если что-то не работает — приложите flowzap.log к обращению", self._btn_logs))
+            tr("Логи"), tr("Если что-то не работает — приложите flowzap.log к обращению"), self._btn_logs))
         right.addWidget(misc)
 
         # ── О программе ──
-        about, body = _group("О ПРОГРАММЕ")
+        about, body = _group(tr("О ПРОГРАММЕ"))
         head = QHBoxLayout()
         head.setSpacing(14)
         if self._icon_path().exists():
@@ -337,24 +340,25 @@ class SettingsTab(QWidget):
         names = QVBoxLayout()
         names.setSpacing(2)
         names.addWidget(label(f"FlowZap {GUI_VERSION}", role="strong"))
-        names.addWidget(label("© 2026 xxFireflyxx. Все права защищены", role="muted"))
+        names.addWidget(label(tr("© 2026 xxFireflyxx. Все права защищены"), role="muted"))
         head.addLayout(names, stretch=1)
-        btn_license = button("Условия использования  ↗", variant="link")
-        btn_license.setToolTip(_LICENSE_URL)
+        btn_license = button(tr("Условия использования  ↗"), variant="link")
+        set_localized(btn_license, "setToolTip", _LICENSE_URL)
         btn_license.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(_LICENSE_URL)))
         head.addWidget(btn_license, alignment=Qt.AlignVCenter)
         body.addLayout(head)
         links = QHBoxLayout()
         links.setSpacing(8)
-        for text, url in (("Страница проекта  ↗", _REPO_URL), ("Проблемы и вопросы  ↗", _REPO_URL + "/issues")):
+        for text, url in ((tr("Страница проекта  ↗"), _REPO_URL), (tr("Проблемы и вопросы  ↗"), _REPO_URL + "/issues")):
             btn = button(text)
             btn.setMinimumHeight(40)
-            btn.setToolTip(url)
+            set_localized(btn, "setToolTip", url)
             btn.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
             links.addWidget(btn, stretch=1)
         body.addLayout(links)
-        body.addWidget(label("Ссылки открываются в браузере, на GitHub. В «Проблемах и вопросах» можно "
-                             "найти похожий случай или описать свой", role="hint", wrap=True))
+        body.addWidget(label(tr(
+            "Ссылки открываются в браузере, на GitHub. В «Проблемах и вопросах» можно найти похожий "
+            "случай или описать свой"), role="hint", wrap=True))
         right.addWidget(about)
         right.addStretch(1)
 
@@ -408,25 +412,26 @@ class SettingsTab(QWidget):
         self._sw_win.setEnabled(True)
         if not ok:
             self._sw_win.setChecked(not enable)      # вернуть как было
-            self._show_win_status(error or "Не удалось изменить автозапуск", "error")
+            self._show_win_status(operation_text(error, "Не удалось изменить автозапуск") or
+                                  tr("Не удалось изменить автозапуск"), "error")
             return
         if enable:
-            self._show_win_status("✓ FlowZap добавлен в автозапуск", "success")
+            self._show_win_status(tr("✓ FlowZap добавлен в автозапуск"), "success")
         else:
-            self._show_win_status("Автозапуск отключён", None)
+            self._show_win_status(tr("Автозапуск отключён"), None)
 
     def _show_win_status(self, text: str, tone: str | None) -> None:
         """Результат — временно вместо пояснения под названием строки."""
         desc = self._row_win.description
         if not self._status_timer.isActive():
-            self._win_desc_text = desc.text()
-        desc.setText(text)
+            self._win_desc_text = original_text(desc)
+        set_text(desc, text)
         set_tone(desc, tone)
         self._status_timer.start(_STATUS_MS)         # перезапуск: старый таймер не сотрёт новый текст
 
     def _clear_win_status(self) -> None:
         desc = self._row_win.description
-        desc.setText(getattr(self, "_win_desc_text", desc.text()))
+        set_text(desc, getattr(self, "_win_desc_text", desc.text()))
         set_tone(desc, None)
 
     # ── тема ─────────────────────────────────────────────────────────────
@@ -450,22 +455,22 @@ class SettingsTab(QWidget):
 
     def _on_shortcut_clicked(self) -> None:
         self._btn_shortcut.setEnabled(False)
-        self._btn_shortcut.setText("Создаю…")
+        set_text(self._btn_shortcut, tr("Создаю…"))
         create_desktop_shortcut_async(self._app_dir, lambda ok, err: self._shortcutDone.emit(ok, err))
 
     def _on_shortcut_done(self, ok: bool, error: str) -> None:
         self._btn_shortcut.setEnabled(True)
-        self._btn_shortcut.setText("✓ Создан" if ok else "Ошибка")
+        set_text(self._btn_shortcut, tr("✓ Создан") if ok else tr("Ошибка"))
         desc = self._row_shortcut.description
         if not ok:
-            desc.setText(error or "Не удалось создать ярлык")
+            set_text(desc, operation_text(error, "Не удалось создать ярлык") or tr("Не удалось создать ярлык"))
             set_tone(desc, "error")
         self._shortcut_timer.start(_SHORTCUT_MS)
 
     def _reset_shortcut_button(self) -> None:
-        self._btn_shortcut.setText("Создать")
+        set_text(self._btn_shortcut, tr("Создать"))
         desc = self._row_shortcut.description
-        desc.setText("Быстрый запуск FlowZap")
+        set_text(desc, tr("Быстрый запуск FlowZap"))
         set_tone(desc, None)
 
     # ── фоновая служба ───────────────────────────────────────────────────
@@ -486,22 +491,20 @@ class SettingsTab(QWidget):
         installed = state != "missing"
         outdated = installed and service_client.update_available()
         texts = {
-            "running": ("Работает", "success"),
-            "stopped": ("Установлена, остановлена — запустится сама при включении обхода или DNS", None),
-            "missing": (("Не установлена — сейчас обход и DNS работают, потому что FlowZap запущен "
-                         "от администратора") if admin else
-                        "Не установлена — без неё обход и DNS не включатся", None if admin else "warning"),
+            "running": (tr("Работает"), "success"),
+            "stopped": (tr("Установлена, остановлена — запустится сама при включении обхода или DNS"), None),
+            "missing": ((tr("Не установлена — сейчас обход и DNS работают, потому что FlowZap запущен от администратора")) if admin else
+                        tr("Не установлена — без неё обход и DNS не включатся"), None if admin else "warning"),
         }
-        text, tone = texts.get(state, ("Состояние неизвестно", "warning"))
+        text, tone = texts.get(state, (tr("Состояние неизвестно"), "warning"))
         if outdated:
-            text = (f"Есть новая версия службы ({service_client.version_text(service_client.installed_version())} → "
-                    f"{service_client.version_text(service_client.bundled_version())}) — обновите, Windows спросит разрешение")
+            text = (tr("Есть новая версия службы ({0} → {1}) — обновите, Windows спросит разрешение", service_client.version_text(service_client.installed_version()), service_client.version_text(service_client.bundled_version())))
             tone = "warning"
         desc = self._row_service.description
-        desc.setText(text)
+        set_text(desc, text)
         set_tone(desc, tone)
         self._service_action = "update" if outdated else ("remove" if installed else "install")
-        self._btn_service.setText({"update": "Обновить", "remove": "Удалить", "install": "Установить"}[self._service_action])
+        set_text(self._btn_service, {"update": tr("Обновить"), "remove": tr("Удалить"), "install": tr("Установить")}[self._service_action])
         self._btn_service.setEnabled(True)
         if self._on_service_outdated:
             self._on_service_outdated(outdated)
@@ -517,18 +520,19 @@ class SettingsTab(QWidget):
             # Проверка запускает пресеты через службу — остановка службы оборвала
             # бы её, и пресеты получили бы ложное «не работает»
             desc = self._row_service.description
-            desc.setText("Сейчас идёт проверка пресетов — дождитесь её окончания и повторите")
+            set_text(desc, tr("Сейчас идёт проверка пресетов — дождитесь её окончания и повторите"))
             set_tone(desc, "warning")
             return
         if action == "remove" and QMessageBox.question(
-                self, "FlowZap", "Удалить фоновую службу?\n\nОбход и DNS перестанут включаться, пока служба "
-                "не будет установлена снова (или FlowZap не запущен от администратора).") != QMessageBox.Yes:
+                self, "FlowZap", localized(tr(
+                    "Удалить фоновую службу?\n\nОбход и DNS перестанут включаться, пока служба не будет "
+                    "установлена снова (или FlowZap не запущен от администратора)."))) != QMessageBox.Yes:
             return
         self._service_busy = True
         self._btn_service.setEnabled(False)
-        self._btn_service.setText({"update": "Обновляю…", "remove": "Удаляю…", "install": "Устанавливаю…"}[action])
+        set_text(self._btn_service, {"update": tr("Обновляю…"), "remove": tr("Удаляю…"), "install": tr("Устанавливаю…")}[action])
         desc = self._row_service.description
-        desc.setText("Подтвердите в окне Windows")
+        set_text(desc, tr("Подтвердите в окне Windows"))
         set_tone(desc, None)
         self._service_action_running = action
         self._service_resume_bat = None
@@ -571,7 +575,7 @@ class SettingsTab(QWidget):
             self._on_service_changed(self._service_action_running, resume, ok)
         if not ok:
             desc = self._row_service.description
-            desc.setText(error or "Не получилось")
+            set_text(desc, operation_text(error, "Не получилось") or tr("Не получилось"))
             set_tone(desc, "error")
 
     def _on_relaunch_admin_clicked(self) -> None:

@@ -12,6 +12,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QFrame, QHBoxLayout
 
+from ui.i18n import caption_width, set_text
 from ui.theme import theme
 
 
@@ -23,7 +24,7 @@ class TabButton(QAbstractButton):
 
     def __init__(self, text: str, parent=None) -> None:
         super().__init__(parent)
-        self.setText(text)
+        set_text(self, text)
         self._badge = False
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -66,7 +67,7 @@ class TabButton(QAbstractButton):
         return font
 
     def sizeHint(self) -> QSize:
-        w = QFontMetricsF(self._font()).horizontalAdvance(self.text())
+        w = caption_width(self, QFontMetricsF(self._font()))
         return QSize(int(w) + 36 + (13 if self._badge else 0), 36)
 
     def enterEvent(self, event) -> None:
@@ -166,8 +167,12 @@ class TabBar(QFrame):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self.refresh_indicator()
+
+    def refresh_indicator(self) -> None:
         self._anim.stop()
         self._pill = None
+        self.update()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)

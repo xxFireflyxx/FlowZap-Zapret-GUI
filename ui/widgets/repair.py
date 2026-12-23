@@ -6,6 +6,7 @@ ui/widgets/repair.py
 Выполняет скрипт не окно, а DashboardTab — после accept().
 """
 
+from ui.i18n import set_localized, set_text, tr
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPlainTextEdit, QVBoxLayout
@@ -17,7 +18,7 @@ from ui.widgets.base import button, label
 class RepairDialog(QDialog):
     def __init__(self, item: dict, elevated: bool = False, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("FlowZap — исправление")
+        set_localized(self, "setWindowTitle", tr("FlowZap — исправление"))
         self.setMinimumWidth(520)
 
         layout = QVBoxLayout(self)
@@ -26,14 +27,14 @@ class RepairDialog(QDialog):
         layout.addWidget(label(item["title"], role="section", wrap=True))
         layout.addWidget(label(item["text"], role="muted", wrap=True))
 
-        rights = "с правами администратора (FlowZap запущен от администратора)" if elevated \
-            else "с вашими правами, без прав администратора"
-        notes = [f"Исправление подписано автором FlowZap — подпись проверена. Выполнится {rights}."]
+        rights = tr("с правами администратора (FlowZap запущен от администратора)") if elevated \
+            else tr("с вашими правами, без прав администратора")
+        notes = [tr("Исправление подписано автором FlowZap — подпись проверена. Выполнится {0}.", rights)]
         if item.get("exit_flowzap"):
-            notes.append("FlowZap закроется на время исправления и запустится снова.")
+            notes.append(tr("FlowZap закроется на время исправления и запустится снова."))
         layout.addWidget(label(" ".join(notes), role="hint", wrap=True))
 
-        self._btn_script = button("Показать скрипт", variant="link")
+        self._btn_script = button(tr("Показать скрипт"), variant="link")
         self._btn_script.clicked.connect(self._toggle_script)
         layout.addWidget(self._btn_script, alignment=Qt.AlignLeft)
         self._script = QPlainTextEdit(item["script"].strip("\r\n"))
@@ -50,9 +51,9 @@ class RepairDialog(QDialog):
         layout.addWidget(self._script)
 
         buttons = QDialogButtonBox()
-        apply = buttons.addButton("Применить", QDialogButtonBox.AcceptRole)
+        apply = buttons.addButton(tr("Применить"), QDialogButtonBox.AcceptRole)
         apply.setProperty("variant", "primary")
-        cancel = buttons.addButton("Не сейчас", QDialogButtonBox.RejectRole)
+        cancel = buttons.addButton(tr("Не сейчас"), QDialogButtonBox.RejectRole)
         for b in (apply, cancel):
             b.setCursor(Qt.PointingHandCursor)
             b.setMinimumWidth(110)
@@ -63,5 +64,5 @@ class RepairDialog(QDialog):
     def _toggle_script(self) -> None:
         shown = not self._script.isVisible()
         self._script.setVisible(shown)
-        self._btn_script.setText("Скрыть скрипт" if shown else "Показать скрипт")
+        set_text(self._btn_script, tr("Скрыть скрипт") if shown else tr("Показать скрипт"))
         self.adjustSize()

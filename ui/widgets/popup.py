@@ -5,6 +5,7 @@ ui/widgets/popup.py
 переключении окна и сворачивании) и значок «?» с подсказкой (HelpIcon).
 """
 
+from ui.i18n import localized, set_localized, set_text, tr
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
@@ -52,7 +53,7 @@ def make_popup(anchor: QWidget) -> tuple[QFrame, QVBoxLayout]:
     return outer, layout
 
 
-def show_popup_below(popup: QWidget, anchor: QWidget, gap: int = 6) -> None:
+def show_popup_below(popup: QWidget, anchor: QWidget, gap: int = 6, *, align_right: bool = False) -> None:
     """Показать поп-ап у anchor, не выходя за границы окна приложения:
     под ним, а если снизу места мало — над ним; правый край — по окну.
     Если не влезает ни туда, ни туда — уменьшаем высоту (списки прокрутятся)."""
@@ -78,6 +79,8 @@ def show_popup_below(popup: QWidget, anchor: QWidget, gap: int = 6) -> None:
         popup.setFixedHeight(h)
 
     x = anchor.mapToGlobal(QPoint(0, 0)).x()
+    if align_right:
+        x += anchor.width() - popup.width()
     x = min(x, bounds.right() - popup.width())
     popup.move(max(bounds.left(), x), y)
     popup.show()
@@ -89,7 +92,7 @@ class _OptionItem(QAbstractButton):
     def __init__(self, title: str, description: str = "", selected: bool = False,
                  dot: str | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setText(title)
+        set_text(self, title)
         self._desc = description
         self._selected = selected
         self._dot = dot
@@ -133,11 +136,12 @@ class _OptionItem(QAbstractButton):
             small.setPixelSize(t.size_xs)
             painter.setFont(small)
             painter.setPen(QColor(pal.text_muted))
-            painter.drawText(QRectF(x, 27, self.width() - x - 8, 18), Qt.AlignVCenter | Qt.AlignLeft, self._desc)
+            painter.drawText(QRectF(x, 27, self.width() - x - 8, 18), Qt.AlignVCenter | Qt.AlignLeft,
+                             localized(self._desc))
 
 
 def open_options(anchor: QWidget, options: list[tuple], current, on_pick, width: int,
-                  intro: str = "") -> None:
+                  intro: str = "", *, align_right: bool = False) -> None:
     """Всплывающий список вариантов под anchor (или над ним, если снизу нет места).
     options: [(key, title, description, dot)]; on_pick(key)."""
     popup, layout = make_popup(anchor)
@@ -155,7 +159,7 @@ def open_options(anchor: QWidget, options: list[tuple], current, on_pick, width:
         item.clicked.connect(_clicked)
         layout.addWidget(item)
     popup.setFixedWidth(width)
-    show_popup_below(popup, anchor)
+    show_popup_below(popup, anchor, align_right=align_right)
 
 
 class HelpIcon(QAbstractButton):
@@ -168,7 +172,7 @@ class HelpIcon(QAbstractButton):
         self._popup_width = popup_width
         self.setFixedSize(18, 18)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Подсказка")
+        set_localized(self, "setToolTip", tr("Подсказка"))
         self.clicked.connect(self._open_popup)
 
     def enterEvent(self, event) -> None:

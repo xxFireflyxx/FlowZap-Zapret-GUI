@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
 
+from ui.i18n import join_text, localized, set_localized, set_text, tr
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog,
@@ -62,8 +63,8 @@ def _ip_error(value: str, version: int, what: str) -> str | None:
             return None
     except ValueError:
         pass
-    return f"{what}: «{value}» — не IPv{version}-адрес" + (", например 1.1.1.1" if version == 4
-                                                          else ", например 2606:4700:4700::1111")
+    return tr("{0}: «{1}» — не IPv{2}-адрес", what, value, version) + (tr(", например 1.1.1.1") if version == 4
+                                                          else tr(", например 2606:4700:4700::1111"))
 
 # Сайты для проверки через DNS — заблокированные/ограниченные в РФ
 _CHECK_DOMAINS = ["intel.com", "chat.openai.com", "claude.ai"]
@@ -103,8 +104,8 @@ def _dns_query_ping(server: str, timeout: float = 3.0) -> str:
         except Exception:
             pass
     if success == 0:
-        return "— (не отвечает)"
-    return f"{total_ms // success} мс"
+        return tr("— (не отвечает)")
+    return tr("{0} мс", total_ms // success)
 
 
 # ── Списки zapret (list-general-user.txt и т.д.) ────────────────────────
@@ -116,12 +117,12 @@ STATUS_HIDE_MS = 5000                       # сколько видна стро
 RESULT_TONES = ("success", "warning", "error")  # итог действия; без tone — подсказка поиска
 
 LIST_FILES = [
-    ("list-general-user.txt",  "Обходить",
-     "Сайты, к которым применяется обход — вдобавок к встроенным спискам."),
-    ("list-exclude-user.txt",  "Не трогать",
-     "Сайты, которые обход не трогает: банки, госуслуги и всё, что ломается."),
-    ("ipset-exclude-user.txt", "IP-исключения",
-     "IP-адреса и подсети (например 1.2.3.0/24), которые обход не трогает."),
+    ("list-general-user.txt",  tr("Обходить"),
+     tr("Сайты, к которым применяется обход — вдобавок к встроенным спискам.")),
+    ("list-exclude-user.txt",  tr("Не трогать"),
+     tr("Сайты, которые обход не трогает: банки, госуслуги и всё, что ломается.")),
+    ("ipset-exclude-user.txt", tr("IP-исключения"),
+     tr("IP-адреса и подсети (например 1.2.3.0/24), которые обход не трогает.")),
 ]
 
 CONFLICT_PAIRS = [
@@ -195,15 +196,15 @@ class _AddDnsDialog(QDialog):
         super().__init__(parent)
         self._reserved = reserved      # имена встроенных серверов (нижний регистр)
         self._taken = taken            # основные IPv4 других серверов — повтор видно сразу, в окне
-        self.setWindowTitle("Изменить DNS" if pair else "Добавить DNS")
+        set_localized(self, "setWindowTitle", tr("Изменить DNS") if pair else tr("Добавить DNS"))
         self.setMinimumWidth(420)
         self.result_pair: dict | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 20)
         layout.setSpacing(14)
-        layout.addWidget(label("Изменить DNS-сервер" if pair else "Новый DNS-сервер", role="section"))
-        layout.addWidget(label("Достаточно основного IPv4-адреса, остальные поля — по желанию.",
+        layout.addWidget(label(tr("Изменить DNS-сервер") if pair else tr("Новый DNS-сервер"), role="section"))
+        layout.addWidget(label(tr("Достаточно основного IPv4-адреса, остальные поля — по желанию."),
                                role="muted", wrap=True))
 
         form = QFormLayout()
@@ -211,18 +212,18 @@ class _AddDnsDialog(QDialog):
         form.setVerticalSpacing(10)
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._name = QLineEdit()
-        self._name.setPlaceholderText("Например: Мой DNS")
+        set_localized(self._name, "setPlaceholderText", tr("Например: Мой DNS"))
         self._ipv4_main = QLineEdit()
-        self._ipv4_main.setPlaceholderText("1.1.1.1")
+        set_localized(self._ipv4_main, "setPlaceholderText", "1.1.1.1")
         self._ipv4_backup = QLineEdit()
-        self._ipv4_backup.setPlaceholderText("1.0.0.1")
+        set_localized(self._ipv4_backup, "setPlaceholderText", "1.0.0.1")
         self._ipv6_main = QLineEdit()
         self._ipv6_backup = QLineEdit()
-        form.addRow(label("Название", role="muted"), self._name)
-        form.addRow(label("IPv4 основной", role="muted"), self._ipv4_main)
-        form.addRow(label("IPv4 запасной", role="muted"), self._ipv4_backup)
-        form.addRow(label("IPv6 основной", role="muted"), self._ipv6_main)
-        form.addRow(label("IPv6 запасной", role="muted"), self._ipv6_backup)
+        form.addRow(label(tr("Название"), role="muted"), self._name)
+        form.addRow(label(tr("IPv4 основной"), role="muted"), self._ipv4_main)
+        form.addRow(label(tr("IPv4 запасной"), role="muted"), self._ipv4_backup)
+        form.addRow(label(tr("IPv6 основной"), role="muted"), self._ipv6_main)
+        form.addRow(label(tr("IPv6 запасной"), role="muted"), self._ipv6_backup)
         layout.addLayout(form)
         if pair:
             for field, key in ((self._name, "name"), (self._ipv4_main, "ipv4_main"),
@@ -235,9 +236,9 @@ class _AddDnsDialog(QDialog):
         layout.addWidget(self._error)
 
         buttons = QDialogButtonBox()
-        save = buttons.addButton("Сохранить", QDialogButtonBox.AcceptRole)
+        save = buttons.addButton(tr("Сохранить"), QDialogButtonBox.AcceptRole)
         save.setProperty("variant", "primary")
-        cancel = buttons.addButton("Отмена", QDialogButtonBox.RejectRole)
+        cancel = buttons.addButton(tr("Отмена"), QDialogButtonBox.RejectRole)
         for b in (save, cancel):
             b.setCursor(Qt.PointingHandCursor)
             b.setMinimumWidth(110)
@@ -246,7 +247,7 @@ class _AddDnsDialog(QDialog):
         layout.addWidget(buttons)
 
     def _fail(self, text: str) -> None:
-        self._error.setText(text)
+        set_text(self._error, text)
         self._error.setVisible(True)
 
     def _on_save(self) -> None:
@@ -256,21 +257,21 @@ class _AddDnsDialog(QDialog):
         ipv6_b = self._ipv6_backup.text().strip()
 
         if not ipv4_m and not ipv6_m:
-            self._fail("Укажите основной адрес — IPv4 или IPv6.")
+            self._fail(tr("Укажите основной адрес — IPv4 или IPv6."))
             return
-        for value, version, what in ((ipv4_m, 4, "IPv4 основной"), (ipv4_b, 4, "IPv4 запасной"),
-                                     (ipv6_m, 6, "IPv6 основной"), (ipv6_b, 6, "IPv6 запасной")):
+        for value, version, what in ((ipv4_m, 4, tr("IPv4 основной")), (ipv4_b, 4, tr("IPv4 запасной")),
+                                     (ipv6_m, 6, tr("IPv6 основной")), (ipv6_b, 6, tr("IPv6 запасной"))):
             error = _ip_error(value, version, what)
             if error:
                 self._fail(error)
                 return
 
         if ipv4_m and ipv4_m in self._taken:
-            self._fail(f"Сервер с адресом {ipv4_m} уже есть в списке.")
+            self._fail(tr("Сервер с адресом {0} уже есть в списке.", ipv4_m))
             return
         name = self._name.text().strip() or ipv4_m or ipv6_m
         if name.lower() in self._reserved:
-            self._fail(f"Имя «{name}» занято встроенным сервером — выберите другое.")
+            self._fail(tr("Имя «{0}» занято встроенным сервером — выберите другое.", name))
             return
         self.result_pair = {
             "name": name,
@@ -340,13 +341,13 @@ class _DnsPairRow(QFrame):
         name = pair.get("name") or pair.get("ipv4_main") or pair.get("ipv6_main") or "—"
         name_row.addWidget(label(name, role="strong"))
         if active:
-            name_row.addWidget(label("активный", role="pill", tone="accent"))
+            name_row.addWidget(label(tr("активный"), role="pill", tone="accent"))
         name_row.addStretch(1)
         col.addLayout(name_row)
         addrs = [a for a in (pair.get("ipv4_main"), pair.get("ipv4_backup"),
                              pair.get("ipv6_main"), pair.get("ipv6_backup")) if a]
         details = label(" · ".join(addrs) or "—", role="hint")
-        details.setToolTip("\n".join(addrs))
+        set_localized(details, "setToolTip", "\n".join(addrs))
         col.addWidget(details)
         row.addLayout(col, stretch=1)
 
@@ -364,33 +365,33 @@ class _DnsPairRow(QFrame):
         actions.setSpacing(4)
         actions.addStretch(1)
         if is_builtin_dns(pair):
-            builtin = label("встроенный", role="pill")
-            builtin.setToolTip("Прописан в FlowZap — удалить или изменить нельзя.\n"
-                               "Список встроенных серверов обновляется автоматически.")
+            builtin = label(tr("встроенный"), role="pill")
+            set_localized(builtin, "setToolTip", tr(
+                "Прописан в FlowZap — удалить или изменить нельзя.\nСписок встроенных серверов обновляется"
+                " автоматически."))
             actions.addWidget(builtin, alignment=Qt.AlignVCenter)
         else:
-            edit = IconButton(Glyph.EDIT, "Изменить", size=36)
+            edit = IconButton(Glyph.EDIT, tr("Изменить"), size=36)
             edit.clicked.connect(self.editRequested.emit)
             actions.addWidget(edit)
-            remove = IconButton(Glyph.DELETE, "Удалить", size=36, danger=True)
+            remove = IconButton(Glyph.DELETE, tr("Удалить"), size=36, danger=True)
             remove.clicked.connect(self.removeRequested.emit)
             actions.addWidget(remove)
         row.addWidget(holder)
 
     def set_ping(self, text: str) -> None:
         """Время ответа цветом и словом: зелёное — быстро, жёлтое — медленнее, красное — нет ответа."""
-        self.ping_label.setText(text)
         tone = None
-        if "не отвечает" in text:
-            tone, text = "error", "нет ответа"
-        elif text.endswith("мс"):
+        if tr("не отвечает") in text:
+            tone, text = "error", tr("нет ответа")
+        elif text.endswith(tr("мс")):
             try:
                 tone = "success" if int(text.split()[0]) <= 60 else "warning"
             except ValueError:
                 pass
         elif text:
             tone = "muted"
-        self.ping_label.setText(text)
+        set_text(self.ping_label, text)
         set_tone(self.ping_label, tone)
 
 
@@ -417,7 +418,7 @@ class _EntryRow(QFrame):
         else:
             text.setText(html.escape(shown))
         row.addWidget(text, stretch=1)
-        remove = IconButton(Glyph.CLOSE, f"Удалить {shown}", size=36, danger=True)
+        remove = IconButton(Glyph.CLOSE, tr("Удалить {0}", shown), size=36, danger=True)
         remove.clicked.connect(lambda: self.removeRequested.emit(value))
         row.addWidget(remove)
 
@@ -425,7 +426,7 @@ class _EntryRow(QFrame):
 class ParametersTab(QWidget):
     """Вкладка «Параметры»: список DNS-серверов и пользовательские списки zapret."""
 
-    _pingUpdated = Signal(str, str)  # (ipv4_main, результат) — из фонового потока пинга
+    _pingUpdated = Signal(str, object)  # (ipv4_main, переводимая подпись)
     MAX_SHOWN = 200                  # длиннее — показываем начало и просим уточнить поиск
     VISIBLE_ROWS = 7                 # пока размер окна неизвестен (см. _fit_entries)
     MIN_ROWS = 3                     # ниже не ужимаем — в совсем низком окне листается и страница
@@ -507,12 +508,12 @@ class ParametersTab(QWidget):
 
     # ── UI ──────────────────────────────────────────
 
-    SECTIONS = [("dns", "DNS"), ("lists", "Сайты"), ("tg", "Telegram Proxy")]
+    SECTIONS = [("dns", "DNS"), ("lists", tr("Сайты")), ("tg", "Telegram Proxy")]
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        page = Page("Параметры", "DNS-серверы, сайты для обхода и Telegram Proxy")
+        page = Page(tr("Параметры"), tr("DNS-серверы, сайты для обхода и Telegram Proxy"))
         root.addWidget(page)
         self._page = page
         page.scroll.viewport().installEventFilter(self)     # см. eventFilter
@@ -556,12 +557,12 @@ class ParametersTab(QWidget):
 
     def _build_dns_block(self) -> QFrame:
         card, actions, body = _section_card(
-            "DNS-серверы", "Здесь список, а активный сервер выбирается на главной")
-        self._btn_ping = button("Замерить", variant="ghost")
-        self._btn_ping.setToolTip("Замерить время ответа всех серверов")
+            tr("DNS-серверы"), tr("Здесь список, а активный сервер выбирается на главной"))
+        self._btn_ping = button(tr("Замерить"), variant="ghost")
+        set_localized(self._btn_ping, "setToolTip", tr("Замерить время ответа всех серверов"))
         self._btn_ping.clicked.connect(self._on_ping_all)
         actions.addWidget(self._btn_ping, alignment=Qt.AlignTop)
-        add_btn = button("Добавить", variant="primary")
+        add_btn = button(tr("Добавить"), variant="primary")
         add_btn.clicked.connect(self._on_add_pair)
         actions.addWidget(add_btn, alignment=Qt.AlignTop)
 
@@ -571,11 +572,10 @@ class ParametersTab(QWidget):
 
         self._status_lbl = AutoHideLabel()
         self._status_lbl.setProperty("role", "hint")
-        self._status_lbl.setText("")
+        set_text(self._status_lbl, "")
         body.addWidget(self._status_lbl)
         body.addStretch(1)
-        body.addWidget(label("Время — средний ответ на запросы к заблокированным сайтам. "
-                             "Чем меньше, тем лучше.", role="hint", wrap=True))
+        body.addWidget(label(tr("Время — средний ответ на запросы к заблокированным сайтам. Чем меньше, тем лучше."), role="hint", wrap=True))
         return card
 
     def _render_pairs(self) -> None:
@@ -583,7 +583,7 @@ class ParametersTab(QWidget):
         self._rows = []
 
         if not self._pairs:
-            empty = label("Нет серверов — нажмите «Добавить».", role="muted")
+            empty = label(tr("Нет серверов — нажмите «Добавить»."), role="muted")
             empty.setAlignment(Qt.AlignCenter)
             empty.setMinimumHeight(56)
             self._rows_layout.addWidget(empty)
@@ -598,7 +598,7 @@ class ParametersTab(QWidget):
             self._rows.append(row)
 
     def _set_status(self, text: str, tone: str | None = None) -> None:
-        self._status_lbl.setText(text)
+        set_text(self._status_lbl, text)
         set_tone(self._status_lbl, tone)
         self._status_tone = tone if text else None
         if text and tone in RESULT_TONES:
@@ -631,15 +631,15 @@ class ParametersTab(QWidget):
         if idx >= len(self._pairs) or is_builtin_dns(self._pairs[idx]):
             return
         pair = self._pairs[idx]
-        name = pair.get("name") or pair.get("ipv4_main") or "этот сервер"
-        reply = QMessageBox.question(self, "FlowZap — DNS", f"Удалить DNS «{name}»?")
+        name = pair.get("name") or pair.get("ipv4_main") or tr("этот сервер")
+        reply = QMessageBox.question(self, "FlowZap — DNS", localized(tr("Удалить DNS «{0}»?", name)))
         idx = self._index_of(pair)
         if reply != QMessageBox.Yes or idx is None:
             return
         self._pairs.pop(idx)
         self._render_pairs()
         self._save_dns()
-        self._set_status("✓ Удалено", "success")
+        self._set_status(tr("✓ Удалено"), "success")
         if idx == 0 and self._on_dns_changed:
             self._on_dns_changed()
 
@@ -654,7 +654,7 @@ class ParametersTab(QWidget):
     def _duplicate(self, new_pair: dict, skip: Optional[int] = None) -> bool:
         ipv4 = new_pair["ipv4_main"]
         if ipv4 and any(p.get("ipv4_main") == ipv4 for i, p in enumerate(self._pairs) if i != skip):
-            QMessageBox.warning(self, "FlowZap — DNS", "Такой DNS уже есть.")
+            QMessageBox.warning(self, "FlowZap — DNS", localized(tr("Такой DNS уже есть.")))
             return True
         return False
 
@@ -667,7 +667,7 @@ class ParametersTab(QWidget):
         self._pairs.append(new_pair)
         self._render_pairs()
         self._save_dns()
-        self._set_status("✓ Добавлено", "success")
+        self._set_status(tr("✓ Добавлено"), "success")
         if was_empty and self._on_dns_changed:
             self._on_dns_changed()   # первая пара сразу стала активной — обновить главную
 
@@ -684,7 +684,7 @@ class ParametersTab(QWidget):
         self._pairs[idx] = new_pair
         self._render_pairs()
         self._save_dns()
-        self._set_status("✓ Сохранено", "success")
+        self._set_status(tr("✓ Сохранено"), "success")
         if idx == 0 and self._on_dns_changed:
             self._on_dns_changed()   # изменили активный — переприменить, если DNS включён
 
@@ -692,7 +692,7 @@ class ParametersTab(QWidget):
         addrs = list(dict.fromkeys(a for a in map(_ping_addr, self._pairs) if a))
         if not addrs:
             return
-        self._set_status("Замеряю…", "accent")
+        self._set_status(tr("Замеряю…"), "accent")
         self._btn_ping.setEnabled(False)
         self._ping_pending = len(addrs)
         for row, pair in zip(self._rows, self._pairs):
@@ -723,8 +723,8 @@ class ParametersTab(QWidget):
 
     def _build_lists_block(self) -> QFrame:
         card, actions, body = _section_card(
-            "Списки сайтов", "Работающий обход перезапустится сам и подхватит изменения")
-        open_folder_btn = button("Открыть папку", variant="ghost")
+            tr("Списки сайтов"), tr("Работающий обход перезапустится сам и подхватит изменения"))
+        open_folder_btn = button(tr("Открыть папку"), variant="ghost")
         open_folder_btn.clicked.connect(self._open_lists_folder)
         actions.addWidget(open_folder_btn, alignment=Qt.AlignTop)
 
@@ -739,7 +739,7 @@ class ParametersTab(QWidget):
         input_row.setSpacing(8)
         self._list_entry = QLineEdit()
         self._list_entry.setClearButtonEnabled(True)
-        self._list_entry.setPlaceholderText("Найти или добавить: ссылка, домен или IP")
+        set_localized(self._list_entry, "setPlaceholderText", tr("Найти или добавить: ссылка, домен или IP"))
         self._list_entry.setMinimumHeight(44)
         self._list_entry.returnPressed.connect(self._add_entries)
         self._list_entry.textChanged.connect(self._on_list_text)
@@ -750,7 +750,7 @@ class ParametersTab(QWidget):
         self._render_timer.setInterval(150)
         self._render_timer.timeout.connect(self._render_entries)
         input_row.addWidget(self._list_entry, stretch=1)
-        self._btn_list_add = button("Добавить", variant="primary")
+        self._btn_list_add = button(tr("Добавить"), variant="primary")
         self._btn_list_add.setMinimumHeight(44)
         self._btn_list_add.clicked.connect(self._add_entries)
         input_row.addWidget(self._btn_list_add)
@@ -778,7 +778,7 @@ class ParametersTab(QWidget):
         self._entries_scroll.setWidget(entries)
         body.addWidget(self._entries_scroll)
         body.addStretch(1)
-        body.addWidget(label("Можно вставить ссылку целиком — домен выделится сам. Несколько — через запятую.",
+        body.addWidget(label(tr("Можно вставить ссылку целиком — домен выделится сам. Несколько — через запятую."),
                              role="hint", wrap=True))
         return card
 
@@ -791,7 +791,7 @@ class ParametersTab(QWidget):
         self._list_file = filename
         self._list_tabs.set_current(filename)
         _, _, desc = _list_meta(filename)
-        self._list_desc.setText(desc)
+        set_text(self._list_desc, desc)
         self._clearing_entry = True     # textChanged от clear() — второй раз не рисовать
         self._list_entry.clear()
         self._clearing_entry = False
@@ -819,13 +819,13 @@ class ParametersTab(QWidget):
 
         if self._list_entry.text().strip():
             if exact:
-                self._set_list_status("Уже есть в этом списке")
+                self._set_list_status(tr("Уже есть в этом списке"))
             elif query and not found:
-                self._set_list_status(f"«{shown_query}» нет в списке — нажмите «Добавить»")
+                self._set_list_status(tr("«{0}» нет в списке — нажмите «Добавить»", shown_query))
             else:
                 self._set_list_status("")
 
-        self._lists_count.setText(f"Найдено {len(found)} из {len(all_lines)}" if query else f"Всего {len(all_lines)}")
+        set_text(self._lists_count, tr("Найдено {0} из {1}", len(found), len(all_lines)) if query else tr("Всего {0}", len(all_lines)))
         shown = found[:self.MAX_SHOWN]
         add = lambda w: self._entries_layout.insertWidget(self._entries_layout.count() - 1, w)   # перед растяжкой
         for value in shown:
@@ -834,10 +834,10 @@ class ParametersTab(QWidget):
             add(row)
         extra = 0
         if len(found) > self.MAX_SHOWN:
-            add(label(f"Показаны первые {self.MAX_SHOWN} — уточните поиск", role="hint"))
+            add(label(tr("Показаны первые {0} — уточните поиск", self.MAX_SHOWN), role="hint"))
             extra = 28
         if not found:
-            empty = label("Ничего не найдено" if query else "Список пуст", role="muted")
+            empty = label(tr("Ничего не найдено") if query else tr("Список пуст"), role="muted")
             empty.setAlignment(Qt.AlignCenter)
             empty.setMinimumHeight(56)
             add(empty)
@@ -900,7 +900,7 @@ class ParametersTab(QWidget):
             winproc.show_in_explorer(self._lists_dir)
         except OSError as exc:
             log.error(f"Не удалось открыть папку списков: {exc}")
-            QMessageBox.critical(self, "FlowZap", "Не удалось открыть папку")
+            QMessageBox.critical(self, "FlowZap", localized(tr("Не удалось открыть папку")))
 
     def _parse_list_input(self) -> list[str]:
         raw = self._list_entry.text().strip()
@@ -969,14 +969,14 @@ class ParametersTab(QWidget):
             path.write_text("\n".join(comments + sorted_lines) + "\n", encoding="utf-8")
         except OSError as exc:
             log.error(f"Не удалось записать {filename}: {exc}")
-            self._set_list_status(f"Не удалось сохранить список: {exc.strerror or exc}", "error")
+            self._set_list_status(tr("Не удалось сохранить список: {0}", exc.strerror or exc), "error")
             return False
         if self._on_lists_changed:
             self._on_lists_changed()
         return True
 
     def _set_list_status(self, text: str, tone: str | None = None) -> None:
-        self._lists_status.setText(text)
+        set_text(self._lists_status, text)
         set_tone(self._lists_status, tone)
         self._list_status_tone = tone if text else None
         if text and tone in RESULT_TONES:
@@ -987,15 +987,15 @@ class ParametersTab(QWidget):
     def _add_entries(self) -> None:
         entries = self._parse_list_input()
         if not entries:
-            self._set_list_status("Введите сайт или IP.", "warning")
+            self._set_list_status(tr("Введите сайт или IP."), "warning")
             return
 
         filename = self._current_list_file()
 
         invalid = [e for e in entries if not _valid_list_entry(filename, e)]
         if invalid:
-            need = "IP-адрес или подсеть" if filename.startswith("ipset") else "домен сайта"
-            self._set_list_status(f"Некорректный формат: {_shown(invalid)} — здесь нужен {need}.", "error")
+            need = tr("IP-адрес или подсеть") if filename.startswith("ipset") else tr("домен сайта")
+            self._set_list_status(tr("Некорректный формат: {0} — здесь нужен {1}.", _shown(invalid), need), "error")
             return
 
         current = self._read_list(filename)
@@ -1007,11 +1007,11 @@ class ParametersTab(QWidget):
             if other:
                 conflicts = [v for v in entries if v in set(self._read_list(other))]
                 if conflicts:
-                    warnings.append(f"{_shown(conflicts)} — уже есть в «{_list_meta(other)[1]}»")
+                    warnings.append(tr("{0} — уже есть в «{1}»", _shown(conflicts), _list_meta(other)[1]))
         if warnings:
             reply = QMessageBox.question(
-                self, "FlowZap — конфликт списков",
-                "\n".join(warnings) + "\n\nВсё равно добавить?",
+                self, localized(tr("FlowZap — конфликт списков")),
+                localized(join_text("\n", warnings) + tr("\n\nВсё равно добавить?")),
             )
             if reply != QMessageBox.Yes:
                 return
@@ -1026,12 +1026,12 @@ class ParametersTab(QWidget):
         self._list_entry.clear()
         self._clearing_entry = False
         if to_add:
-            text = f"✓ Добавлено: {_shown(to_add)}"
+            text = tr("✓ Добавлено: {0}", _shown(to_add))
             if duplicates:
-                text += f" · уже были: {_shown(duplicates)}"
+                text += tr(" · уже были: {0}", _shown(duplicates))
             self._set_list_status(text, "success")
         else:
-            self._set_list_status(f"Уже есть: {_shown(duplicates)}", "warning")
+            self._set_list_status(tr("Уже есть: {0}", _shown(duplicates)), "warning")
         self._render_entries()
 
     def _remove_value(self, value: str) -> None:
@@ -1041,5 +1041,5 @@ class ParametersTab(QWidget):
             return
         if not self._write_list(filename, [l for l in current if l != value]):
             return
-        self._set_list_status(f"✓ Удалено: {_display(value)}", "success")
+        self._set_list_status(tr("✓ Удалено: {0}", _display(value)), "success")
         self._render_entries()

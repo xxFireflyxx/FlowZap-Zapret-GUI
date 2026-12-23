@@ -10,10 +10,11 @@ role / tone / variant (см. ui/theme.build_stylesheet) — смена темы 
 перекрашивает всё без пересоздания окна.
 """
 
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPixmap, QIcon
-from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QStyle, QStyleOptionButton, QWidget
 
+from ui.i18n import caption_width, original_text, set_text, text_variants
 from ui.theme import theme
 
 
@@ -70,10 +71,12 @@ class WrapLabel(QLabel):
         width = self.width() - m.left() - m.right() - 2 * self.margin()
         if width <= 0:
             return
-        rect = self.fontMetrics().boundingRect(
-            QRect(0, 0, width, 100000), int(Qt.TextWordWrap | self.alignment()), self.text())
+        bounds = QRect(0, 0, width, 100000)
+        flags = int(Qt.TextWordWrap | self.alignment())
+        metrics = self.fontMetrics()
+        height = max(metrics.boundingRect(bounds, flags, text).height() for text in text_variants(self))
         h = max(self._minimum_text_height,
-                rect.height() + m.top() + m.bottom() + 2 * self.margin())
+                height + m.top() + m.bottom() + 2 * self.margin())
         if self.minimumHeight() != h:
             super().setMinimumHeight(h)
 
@@ -97,13 +100,36 @@ class WrapLabel(QLabel):
         self._fit_height()
 
 
+class _Caption(QLabel):
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        if self.property("centerEnglish"):
+            horizontal = Qt.AlignHCenter if text != original_text(self) else Qt.AlignLeft
+            self.setAlignment(horizontal | Qt.AlignVCenter)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        if not self.wordWrap() and len(text_variants(self)) > 1:
+            margins = self.contentsMargins()
+            hint.setWidth(caption_width(self, self.fontMetrics()) + margins.left() + margins.right() + 2)
+        return hint
+
+    def minimumSizeHint(self):
+        if not self.wordWrap() and len(text_variants(self)) > 1:
+            return self.sizeHint()
+        return super().minimumSizeHint()
+
+
 def label(text: str = "", role: str | None = None, tone: str | None = None,
-          wrap: bool = False) -> QLabel:
-    lbl = WrapLabel(text) if wrap else QLabel(text)
+          wrap: bool = False, *, center_english: bool = False) -> QLabel:
+    lbl = WrapLabel() if wrap else _Caption()
     if role:
         lbl.setProperty("role", role)
     if tone:
         lbl.setProperty("tone", tone)
+    if center_english:
+        lbl.setProperty("centerEnglish", True)
+    set_text(lbl, text)
     return lbl
 
 
@@ -115,8 +141,23 @@ class AutoHideLabel(QLabel):
         self.setVisible(bool(text))
 
 
+class _Button(QPushButton):
+    def sizeHint(self):
+        captions = text_variants(self)
+        if len(captions) == 1:
+            return super().sizeHint()
+        self.ensurePolished()
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        metrics = option.fontMetrics
+        option.text = max(captions, key=metrics.horizontalAdvance)
+        contents = QSize(metrics.horizontalAdvance(option.text), metrics.height())
+        return self.style().sizeFromContents(QStyle.CT_PushButton, option, contents, self)
+
+
 def button(text: str, variant: str | None = None, size: str | None = None) -> QPushButton:
-    btn = QPushButton(text)
+    btn = _Button()
+    set_text(btn, text)
     btn.setCursor(Qt.PointingHandCursor)
     if variant:
         btn.setProperty("variant", variant)

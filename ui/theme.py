@@ -12,6 +12,7 @@ setStyleSheet(f"color: {p.error}") им ставят динамические с
 theme.palette в paintEvent и тоже обновляются автоматически.
 """
 
+from ui.i18n import tr
 import colorsys
 from dataclasses import dataclass
 from typing import Dict
@@ -248,12 +249,12 @@ DEFAULT_THEME = "light"
 # Ключи (dark/carbon/earthy/peach) остаются прежними — они уже записаны в
 # config.toml у пользователей; меняются только названия и сами цвета.
 THEME_NAMES: Dict[str, str] = {
-    "light":  "Светлая",
-    "earthy": "Земляная",
-    "peach":  "Персиковая",
-    "dark":   "Тёмная",
-    "carbon": "Карбон",
-    "neon":   "Неон",
+    "light":  tr("Светлая"),
+    "earthy": tr("Земляная"),
+    "peach":  tr("Персиковая"),
+    "dark":   tr("Тёмная"),
+    "carbon": tr("Карбон"),
+    "neon":   tr("Неон"),
 }
 
 # Цвета шаров «северного сияния» (ui/widgets/aurora.py): тёмные темы — неон,
@@ -392,6 +393,7 @@ def build_stylesheet(p: Palette, t: Typography, m: Metrics, aurora: bool = False
     QLabel[role="chip"][tone="success"] {{ color: {readable(p.success, p.bg_card, p.text_primary)}; border-color: {_mix(p.bg_card, p.success, 0.55)}; }}
     QLabel[role="chip"][tone="warning"] {{ color: {readable(p.warning, p.bg_card, p.text_primary)}; border-color: {_mix(p.bg_card, p.warning, 0.65)}; }}
     QLabel[role="chip"][tone="error"]   {{ color: {readable(p.error, p.bg_card, p.text_primary)}; border-color: {_mix(p.bg_card, p.error, 0.65)}; }}
+
     QLabel[role="badge"] {{
         font-size: 11px; font-weight: 700; letter-spacing: 1px;
         color: {p.accent_text}; background-color: {p.accent};
@@ -418,6 +420,14 @@ def build_stylesheet(p: Palette, t: Typography, m: Metrics, aurora: bool = False
     QPushButton[variant="primary"]:hover   {{ background-color: {p.accent_hover}; border-color: {p.accent_hover}; }}
     QPushButton[variant="primary"]:disabled {{
         background-color: {p.bg_hover}; color: {p.text_muted}; border-color: {p.bg_hover};
+    }}
+    QPushButton[variant="language"] {{
+        background-color: {p.bg_input}; border: 1px solid {p.border};
+        border-radius: 15px; min-height: 28px; padding: 0 10px;
+        font-size: {t.size_sm}px; color: {p.text_secondary};
+    }}
+    QPushButton[variant="language"]:hover, QPushButton[variant="language"]:focus {{
+        background-color: {p.bg_hover}; border-color: {p.border_strong}; color: {p.text_primary};
     }}
     QPushButton[variant="ghost"] {{
         background: transparent; border: 1px solid transparent; color: {p.text_secondary};

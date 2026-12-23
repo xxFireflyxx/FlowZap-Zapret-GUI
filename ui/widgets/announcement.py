@@ -10,6 +10,7 @@ ui/widgets/announcement.py
 меняют её по ходу выполнения.
 """
 
+from ui.i18n import set_localized, set_text, tr
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
@@ -49,7 +50,7 @@ class AnnouncementBar(QFrame):
 
         if item["link"]:
             link = button(item["link_text"] + " ↗", variant="link")
-            link.setToolTip(item["link"])
+            set_localized(link, "setToolTip", item["link"])
             link.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(item["link"])))
             row.addWidget(link, alignment=Qt.AlignVCenter)
 
@@ -59,18 +60,18 @@ class AnnouncementBar(QFrame):
         if not item.get("action"):
             self._action.hide()     # только hide — см. SettingRow
 
-        close = IconButton(Glyph.CLOSE, item.get("close_tip") or "Скрыть — больше не покажется", size=28)
+        close = IconButton(Glyph.CLOSE, item.get("close_tip") or tr("Скрыть — больше не покажется"), size=28)
         close.clicked.connect(lambda: self.dismissed.emit(self._id))
         row.addWidget(close, alignment=Qt.AlignTop)
 
     def set_text(self, text: str, tone: str | None = None) -> None:
-        self._text.setText(text)
+        set_text(self._text, text)
         set_tone(self._text, tone)
 
     def set_action(self, text: str | None, enabled: bool = True) -> None:
         """Кнопка действия: text=None — убрать."""
         if text:
-            self._action.setText(text)
+            set_text(self._action, text)
             self._action.setEnabled(enabled)
             self._action.show()
         else:

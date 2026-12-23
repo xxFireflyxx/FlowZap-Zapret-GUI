@@ -19,6 +19,7 @@ tgStatusChanged).
 import io
 import logging
 
+from ui.i18n import join_text, localized, set_localized, set_text, tr
 from PySide6.QtCore import QPoint, QRegularExpression, Qt, QTimer
 from PySide6.QtGui import QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (
@@ -52,7 +53,7 @@ def _line_edit(width: int, placeholder: str = "", validator=None) -> QLineEdit:
     edit = QLineEdit()
     edit.setFixedWidth(width)
     edit.setMinimumHeight(36)
-    edit.setPlaceholderText(placeholder)
+    set_localized(edit, "setPlaceholderText", placeholder)
     if validator is not None:
         edit.setValidator(validator)
     return edit
@@ -122,7 +123,7 @@ class TgProxyCard(QFrame):
         titles = QVBoxLayout()
         titles.setSpacing(2)
         titles.addWidget(label("Telegram Proxy", role="section"))
-        titles.addWidget(label("Настройки применяются сразу — работающий прокси перезапустится сам",
+        titles.addWidget(label(tr("Настройки применяются сразу — работающий прокси перезапустится сам"),
                                role="muted", wrap=True))
         head.addLayout(titles, stretch=1)
         outer.addLayout(head)
@@ -139,20 +140,20 @@ class TgProxyCard(QFrame):
         self._detail = label("", role="hint", wrap=True)
         texts.addWidget(self._detail)
         # При ошибке прокси — ссылка на лог прямо под причиной
-        self._btn_log_error = button("Открыть лог →", variant="link")
+        self._btn_log_error = button(tr("Открыть лог →"), variant="link")
         self._btn_log_error.clicked.connect(self._open_log)
         self._btn_log_error.hide()
         texts.addWidget(self._btn_log_error, alignment=Qt.AlignLeft)
         status.addLayout(texts, stretch=1)
-        self._btn_qr = button("QR-код", variant="ghost")
-        self._btn_qr.setToolTip("Отсканируйте камерой телефона — Telegram предложит подключить прокси")
+        self._btn_qr = button(tr("QR-код"), variant="ghost")
+        set_localized(self._btn_qr, "setToolTip", tr("Отсканируйте камерой телефона — Telegram предложит подключить прокси"))
         self._btn_qr.clicked.connect(self._show_qr)
         status.addWidget(self._btn_qr, alignment=Qt.AlignVCenter)
-        self._btn_copy = button("Скопировать ссылку", variant="ghost")
+        self._btn_copy = button(tr("Скопировать ссылку"), variant="ghost")
         self._btn_copy.clicked.connect(self._copy_link)
         status.addWidget(self._btn_copy, alignment=Qt.AlignVCenter)
-        self._btn_connect = button("Подключить в Telegram", variant="primary")
-        self._btn_connect.setToolTip("Telegram спросит «Подключить» — подтвердите")
+        self._btn_connect = button(tr("Подключить в Telegram"), variant="primary")
+        set_localized(self._btn_connect, "setToolTip", tr("Telegram спросит «Подключить» — подтвердите"))
         self._btn_connect.clicked.connect(self._ctl.connect_telegram)
         status.addWidget(self._btn_connect, alignment=Qt.AlignVCenter)
         outer.addLayout(status)
@@ -167,7 +168,7 @@ class TgProxyCard(QFrame):
         self._status = AutoHideLabel()
         self._status.setProperty("role", "hint")
         self._status.setWordWrap(True)
-        self._status.setText("")
+        set_text(self._status, "")
         outer.addWidget(self._status)
 
     @staticmethod
@@ -186,11 +187,11 @@ class TgProxyCard(QFrame):
     def _build_connection(self) -> QVBoxLayout:
         col = QVBoxLayout()
         col.setSpacing(8)
-        col.addWidget(self._column_head("ПОДКЛЮЧЕНИЕ"))
+        col.addWidget(self._column_head(tr("ПОДКЛЮЧЕНИЕ")))
 
         self._port = _line_edit(96, validator=_digits(5, self))
         self._port.editingFinished.connect(self._apply_port)
-        col.addWidget(SettingRow("Порт", "Telegram подключается к этому порту", self._port))
+        col.addWidget(SettingRow(tr("Порт"), tr("Telegram подключается к этому порту"), self._port))
         col.addWidget(divider())
 
         secret_box = QWidget()
@@ -199,30 +200,31 @@ class TgProxyCard(QFrame):
         secret_row.setSpacing(10)
         self._secret = label("", role="muted")
         secret_row.addWidget(self._secret, alignment=Qt.AlignVCenter)
-        btn_secret = button("Новый")
-        btn_secret.setToolTip("Сгенерировать новый секрет")
+        btn_secret = button(tr("Новый"))
+        set_localized(btn_secret, "setToolTip", tr("Сгенерировать новый секрет"))
         btn_secret.clicked.connect(self._new_secret)
         secret_row.addWidget(btn_secret, alignment=Qt.AlignVCenter)
-        col.addWidget(SettingRow("Секрет", "Ключ доступа к прокси — как пароль", secret_box))
+        col.addWidget(SettingRow(tr("Секрет"), tr("Ключ доступа к прокси — как пароль"), secret_box))
         col.addWidget(divider())
 
         self._sw_lan = Switch()
         self._sw_lan.clicked.connect(self._apply_lan)
         col.addWidget(SettingRow(
-            "Прокси для телефона",
-            "Телефон в той же Wi-Fi сети сможет пользоваться прокси этого компьютера: "
-            "нажмите «QR-код» вверху и отсканируйте его камерой телефона. Windows может "
-            "спросить разрешение — разрешите для частных сетей",
+            tr("Прокси для телефона"),
+            tr(
+                "Телефон в той же Wi-Fi сети сможет пользоваться прокси этого компьютера: нажмите "
+                "«QR-код» вверху и отсканируйте его камерой телефона. Windows может спросить разрешение —"
+                " разрешите для частных сетей"),
             self._sw_lan))
         col.addWidget(divider())
 
         self._sw_launch = Switch()
         self._sw_launch.clicked.connect(self._apply_launch)
         col.addWidget(SettingRow(
-            "Запускать Telegram вместе с прокси",
-            "Включили прокси на главной, а Telegram не запущен — FlowZap откроет его сам. "
-            "Если прокси включился сам при запуске FlowZap — Telegram запустится "
-            "свёрнутым в трей",
+            tr("Запускать Telegram вместе с прокси"),
+            tr(
+                "Включили прокси на главной, а Telegram не запущен — FlowZap откроет его сам. Если прокси"
+                " включился сам при запуске FlowZap — Telegram запустится свёрнутым в трей"),
             self._sw_launch))
         col.addStretch(1)
         return col
@@ -230,11 +232,10 @@ class TgProxyCard(QFrame):
     def _build_advanced(self) -> QVBoxLayout:
         col = QVBoxLayout()
         col.setSpacing(8)
-        self._btn_more = button("Показать", variant="link")
+        self._btn_more = button(tr("Показать"), variant="link")
         self._btn_more.clicked.connect(self._toggle_advanced)
-        col.addWidget(self._column_head("ДОПОЛНИТЕЛЬНО", self._btn_more))
-        self._more_hint = label("Cloudflare, дата-центры, производительность. Менять — только если "
-                                "Telegram через прокси работает плохо", role="hint", wrap=True)
+        col.addWidget(self._column_head(tr("ДОПОЛНИТЕЛЬНО"), self._btn_more))
+        self._more_hint = label(tr("Cloudflare, дата-центры, производительность. Менять — только если Telegram через прокси работает плохо"), role="hint", wrap=True)
         col.addWidget(self._more_hint)
 
         self._advanced = QWidget()
@@ -245,32 +246,32 @@ class TgProxyCard(QFrame):
         self._sw_cf = Switch()
         self._sw_cf.clicked.connect(lambda: self._apply_flag("cfproxy", self._sw_cf))
         body.addWidget(SettingRow(
-            "Запасной путь через Cloudflare",
-            "Если дата-центр Telegram недоступен напрямую — подключаться через Cloudflare",
+            tr("Запасной путь через Cloudflare"),
+            tr("Если дата-центр Telegram недоступен напрямую — подключаться через Cloudflare"),
             self._sw_cf))
         body.addWidget(divider())
 
-        self._cf_domains = _line_edit(230, "автоматически")
+        self._cf_domains = _line_edit(230, tr("автоматически"))
         self._cf_domains.editingFinished.connect(
             lambda: self._apply_domains("cfproxy_domains", self._cf_domains))
         self._row_cf_domains = SettingRow(
-            "Свои домены Cloudflare", "Через запятую. Пусто — выбираются сами", self._cf_domains)
+            tr("Свои домены Cloudflare"), tr("Через запятую. Пусто — выбираются сами"), self._cf_domains)
         body.addWidget(self._row_cf_domains)
         body.addWidget(divider())
 
-        self._worker = _line_edit(230, "не используются")
+        self._worker = _line_edit(230, tr("не используются"))
         self._worker.editingFinished.connect(
             lambda: self._apply_domains("worker_domains", self._worker))
         body.addWidget(SettingRow(
-            "Cloudflare Worker", "Свои Worker-домены (имя.аккаунт.workers.dev), через запятую",
+            "Cloudflare Worker", tr("Свои Worker-домены (имя.аккаунт.workers.dev), через запятую"),
             self._worker))
         body.addWidget(divider())
 
         self._sw_h2 = Switch()
         self._sw_h2.clicked.connect(lambda: self._apply_flag("h2", self._sw_h2))
         self._row_h2 = SettingRow(
-            "Медиа одним соединением (HTTP/2)",
-            "Фото и видео через Cloudflare — общим соединением. Нужны запасной путь и TLS",
+            tr("Медиа одним соединением (HTTP/2)"),
+            tr("Фото и видео через Cloudflare — общим соединением. Нужны запасной путь и TLS"),
             self._sw_h2)
         body.addWidget(self._row_h2)
         body.addWidget(divider())
@@ -278,30 +279,31 @@ class TgProxyCard(QFrame):
         self._sw_insecure = Switch()
         self._sw_insecure.clicked.connect(lambda: self._apply_flag("no_secure", self._sw_insecure))
         body.addWidget(SettingRow(
-            "Cloudflare без TLS",
-            "Порт 80 вместо 443 для Cloudflare и Worker. Только если с TLS не работает",
+            tr("Cloudflare без TLS"),
+            tr("Порт 80 вместо 443 для Cloudflare и Worker. Только если с TLS не работает"),
             self._sw_insecure))
         body.addWidget(divider())
 
-        self._dc = _line_edit(300, "без правил")
+        self._dc = _line_edit(300, tr("без правил"))
         self._dc.editingFinished.connect(self._apply_dc)
         body.addWidget(SettingRow(
-            "IP дата-центров",
-            "Номер дата-центра и его адрес, через запятую. Если фото и видео не грузятся, "
-            "а запасной путь через Cloudflare включён, — попробуйте убрать "
-            "2:149.154.167.220 (совет автора прокси)",
+            tr("IP дата-центров"),
+            tr(
+                "Номер дата-центра и его адрес, через запятую. Если фото и видео не грузятся, а запасной "
+                "путь через Cloudflare включён, — попробуйте убрать 2:149.154.167.220 (совет автора "
+                "прокси)"),
             self._dc))
         body.addWidget(divider())
 
         self._pool = _line_edit(72, validator=_digits(2, self))
         self._pool.editingFinished.connect(lambda: self._apply_int("pool_size", self._pool, 0, 64))
         body.addWidget(SettingRow(
-            "Пул соединений", "Готовых соединений на дата-центр (4). 0 — без прямого пути", self._pool))
+            tr("Пул соединений"), tr("Готовых соединений на дата-центр (4). 0 — без прямого пути"), self._pool))
         body.addWidget(divider())
 
         self._buf = _line_edit(72, validator=_digits(4, self))
         self._buf.editingFinished.connect(lambda: self._apply_int("buf_kb", self._buf, 4, 4096))
-        body.addWidget(SettingRow("Буфер, КБ", "Буфер на соединение (256)", self._buf))
+        body.addWidget(SettingRow(tr("Буфер, КБ"), tr("Буфер на соединение (256)"), self._buf))
         body.addWidget(divider())
 
         self._sw_verbose = Switch()
@@ -310,16 +312,16 @@ class TgProxyCard(QFrame):
         log_row = QHBoxLayout(log_box)
         log_row.setContentsMargins(0, 0, 0, 0)
         log_row.setSpacing(12)
-        btn_log = button("Открыть лог")
-        btn_log.setToolTip("logs/tgproxy.log — что делает прокси, почему не подключается")
+        btn_log = button(tr("Открыть лог"))
+        set_localized(btn_log, "setToolTip", tr("logs/tgproxy.log — что делает прокси, почему не подключается"))
         btn_log.clicked.connect(self._open_log)
         log_row.addWidget(btn_log, alignment=Qt.AlignVCenter)
         log_row.addWidget(self._sw_verbose, alignment=Qt.AlignVCenter)
-        body.addWidget(SettingRow("Подробный лог", "Для поиска неполадок", log_box))
+        body.addWidget(SettingRow(tr("Подробный лог"), tr("Для поиска неполадок"), log_box))
         body.addWidget(divider())
 
-        btn_reset = button("Вернуть по умолчанию", variant="ghost")
-        btn_reset.setToolTip("Порт, секрет и доступ из сети не меняются")
+        btn_reset = button(tr("Вернуть по умолчанию"), variant="ghost")
+        set_localized(btn_reset, "setToolTip", tr("Порт, секрет и доступ из сети не меняются"))
         btn_reset.clicked.connect(self._reset)
         body.addWidget(btn_reset, alignment=Qt.AlignLeft)
 
@@ -332,7 +334,7 @@ class TgProxyCard(QFrame):
         shown = not self._advanced.isVisible()
         self._advanced.setVisible(shown)
         self._more_hint.setVisible(not shown)
-        self._btn_more.setText("Скрыть" if shown else "Показать")
+        set_text(self._btn_more, tr("Скрыть") if shown else tr("Показать"))
 
     # ── Значения ────────────────────────────────────
 
@@ -362,16 +364,16 @@ class TgProxyCard(QFrame):
         self._row_cf_domains.setEnabled(tg["cfproxy"])
         self._row_h2.setEnabled(tg["cfproxy"] and not tg["no_secure"])
 
-    def _saved(self, message: str = "✓ Сохранено") -> None:
+    def _saved(self, message: str = tr("✓ Сохранено")) -> None:
         if self._save_config_fn:
             self._save_config_fn()
         if self._ctl.tg_proxy_running:
-            message += " — прокси перезапускается"
+            message += tr(" — прокси перезапускается")
         self._set_status(message, "success")
         self._apply_timer.start()
 
     def _set_status(self, text: str, tone: str | None = None) -> None:
-        self._status.setText(text)
+        set_text(self._status, text)
         set_tone(self._status, tone)
         if text:
             self._status_hide.start()
@@ -403,45 +405,46 @@ class TgProxyCard(QFrame):
         except ValueError:
             port = 0
         if not tg_settings.valid_port(port):
-            self._field_error(self._port, "Порт — число от 1 до 65535")
+            self._field_error(self._port, tr("Порт — число от 1 до 65535"))
             self._port.setText(str(self._tg["port"]))
             return
         if port == self._tg["port"]:
             return
         self._tg["port"] = port
-        self._saved("✓ Порт изменён — " + self._relink_hint())
+        self._saved(tr("✓ Порт изменён — ") + self._relink_hint())
 
     def _new_secret(self) -> None:
         reply = QMessageBox.question(
             self, "FlowZap — Telegram Proxy",
-            "Сгенерировать новый секрет?\n\nПрокси, добавленный в Telegram, перестанет "
-            "работать — после смены подключите Telegram заново.")
+            localized(tr(
+                "Сгенерировать новый секрет?\n\nПрокси, добавленный в Telegram, перестанет работать — после"
+                " смены подключите Telegram заново.")))
         if reply != QMessageBox.Yes:
             return
         self._tg["secret"] = tg_settings.new_secret()
         log.info("TG Proxy: новый секрет — Telegram и телефоны нужно подключить заново")
         self._secret.setText(_mask(self._tg["secret"]))
-        self._saved("✓ Новый секрет — " + self._relink_hint())
+        self._saved(tr("✓ Новый секрет — ") + self._relink_hint())
 
     def _relink_hint(self) -> str:
         """Telegram откроется сам (прокси работает, Telegram открыт) — или
         подсказка, где подключить. Телефоны — только заново по QR-коду."""
         if self._ctl.relink_telegram():
-            return "Telegram сейчас спросит «Подключить», подтвердите"
-        return "подключите Telegram заново кнопкой «Подключить в Telegram»"
+            return tr("Telegram сейчас спросит «Подключить», подтвердите")
+        return tr("подключите Telegram заново кнопкой «Подключить в Telegram»")
 
     def _apply_lan(self) -> None:
         self._tg["lan"] = self._sw_lan.isChecked()
         self._btn_qr.setVisible(self._tg["lan"])
-        self._saved("✓ Прокси для телефона включён — нажмите «QR-код» и отсканируйте его телефоном"
-                    if self._tg["lan"] else "✓ Прокси для телефона выключен")
+        self._saved(tr("✓ Прокси для телефона включён — нажмите «QR-код» и отсканируйте его телефоном")
+                    if self._tg["lan"] else tr("✓ Прокси для телефона выключен"))
 
     def _apply_launch(self) -> None:
         # На работу прокси не влияет — сохраняем без перезапуска
         self._tg["launch_telegram"] = self._sw_launch.isChecked()
         if self._save_config_fn:
             self._save_config_fn()
-        self._set_status("✓ Сохранено", "success")
+        self._set_status(tr("✓ Сохранено"), "success")
 
     def _apply_flag(self, key: str, switch: Switch) -> None:
         self._tg[key] = switch.isChecked()
@@ -480,7 +483,7 @@ class TgProxyCard(QFrame):
         except ValueError:
             value = None
         if value is None or not low <= value <= high:
-            self._field_error(edit, f"Нужно число от {low} до {high}")
+            self._field_error(edit, tr("Нужно число от {0} до {1}", low, high))
             edit.setText(str(self._tg[key]))
             return
         if value == self._tg[key]:
@@ -491,15 +494,15 @@ class TgProxyCard(QFrame):
     def _reset(self) -> None:
         tg_settings.reset_advanced(self._tg)
         self._load()
-        self._saved("✓ Дополнительные настройки — по умолчанию")
+        self._saved(tr("✓ Дополнительные настройки — по умолчанию"))
 
     # ── Действия ────────────────────────────────────
 
     def _refresh_status(self) -> None:
         kind, text, detail, tone = self._ctl.tg_connection_status()
         self._dot.set_color(TG_DOT_COLORS.get(kind, "text_muted"))
-        self._state.setText(text)
-        self._detail.setText(detail)
+        set_text(self._state, text)
+        set_text(self._detail, detail)
         set_tone(self._detail, tone)
         self._btn_log_error.setVisible(tone == "error")
 
@@ -507,9 +510,9 @@ class TgProxyCard(QFrame):
         QApplication.clipboard().setText(self._ctl.tg_manager.share_link())
         # Без сети ссылка — на 127.0.0.1: телефону она не подойдёт
         if self._tg["lan"] and self._ctl.tg_manager.phone_link():
-            self._set_status("✓ Ссылка скопирована — откройте её на телефоне в той же сети", "success")
+            self._set_status(tr("✓ Ссылка скопирована — откройте её на телефоне в той же сети"), "success")
         else:
-            self._set_status("✓ Ссылка скопирована — она для Telegram на этом компьютере", "success")
+            self._set_status(tr("✓ Ссылка скопирована — она для Telegram на этом компьютере"), "success")
 
     def _show_qr(self) -> None:
         popup, layout = make_popup(self._btn_qr)
@@ -517,23 +520,24 @@ class TgProxyCard(QFrame):
         layout.setSpacing(8)
         link = self._ctl.tg_manager.phone_link()
         if not link:
-            text = label("Компьютер не подключён к сети — QR-код не построить. "
-                         "Подключитесь к Wi-Fi или по кабелю и попробуйте снова",
+            text = label(tr(
+                "Компьютер не подключён к сети — QR-код не построить. Подключитесь к Wi-Fi или по кабелю "
+                "и попробуйте снова"),
                          role="muted", wrap=True)
             text.setFixedWidth(260)
             layout.addWidget(text)
             show_popup_below(popup, self._btn_qr)
             return
-        layout.addWidget(label("Отсканируйте камерой телефона", role="strong"))
+        layout.addWidget(label(tr("Отсканируйте камерой телефона"), role="strong"))
         code = QLabel()
         code.setPixmap(_qr_pixmap(link, 220, self.devicePixelRatioF()))
         # Всегда тёмное на белом: на тёмной теме инвертированный код читают не все камеры
         code.setStyleSheet("background: #ffffff; border-radius: 10px; padding: 10px;")
         layout.addWidget(code, alignment=Qt.AlignHCenter)
-        hints = ["Телефон должен быть в той же Wi-Fi сети, что и компьютер"]
+        hints = [tr("Телефон должен быть в той же Wi-Fi сети, что и компьютер")]
         if not self._ctl.tg_proxy_running:
-            hints.append("Прокси сейчас выключен — включите его на главной")
-        hint = label(". ".join(hints), role="hint", wrap=True)
+            hints.append(tr("Прокси сейчас выключен — включите его на главной"))
+        hint = label(join_text(". ", hints), role="hint", wrap=True)
         hint.setFixedWidth(240)
         layout.addWidget(hint, alignment=Qt.AlignHCenter)
         show_popup_below(popup, self._btn_qr)

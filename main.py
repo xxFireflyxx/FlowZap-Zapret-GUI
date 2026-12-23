@@ -32,6 +32,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from ui.i18n import language_for, localized, set_language, tr
 from PySide6.QtCore import QObject, Signal, Slot
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtNetwork import QHostAddress, QTcpServer, QTcpSocket
@@ -65,11 +66,10 @@ class _ErrorDialog(QObject):
     @Slot(str)
     def _show(self, crash_log_path: str) -> None:
         QMessageBox.critical(
-            None, "FlowZap — ошибка",
-            "Произошла непредвиденная ошибка. Подробности сохранены "
-            f"в {crash_log_path}.\n\n"
-            "Приложение может продолжить работу, но лучше его "
-            "перезапустить.",
+            None, localized(tr("FlowZap — ошибка")),
+            localized(tr(
+                "Произошла непредвиденная ошибка. Подробности сохранены в {0}.\n\nПриложение может "
+                "продолжить работу, но лучше его перезапустить.", crash_log_path)),
         )
 
 
@@ -208,10 +208,9 @@ def _acquire_single_instance() -> "QTcpServer | None":
 
     QMessageBox.warning(
         None, "FlowZap",
-        "FlowZap уже запущен, но не отвечает (или порт "
-        f"{SINGLE_INSTANCE_PORT} занят другой программой).\n\n"
-        "Закройте существующий процесс FlowZap в Диспетчере задач "
-        "и запустите программу снова.",
+        localized(tr(
+            "FlowZap уже запущен, но не отвечает (или порт {0} занят другой программой).\n\nЗакройте "
+            "существующий процесс FlowZap в Диспетчере задач и запустите программу снова.", SINGLE_INSTANCE_PORT)),
     )
     return None
 
@@ -325,22 +324,6 @@ def _migrate_win_autostart_async() -> None:
     threading.Thread(target=_worker, daemon=True, name="autostart-migrate").start()
 
 
-def _install_qt_translation(app: QApplication) -> None:
-    """Стандартные окна и меню Qt — по-русски: без перевода QMessageBox.question
-    показывал «Yes / No», а меню поля ввода — «Copy / Paste». В сборке —
-    только qtbase_ru.qm (FlowZap.spec, _QT_KEEP)."""
-    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
-    folders = [QLibraryInfo.path(QLibraryInfo.TranslationsPath)]
-    if getattr(sys, "frozen", False):
-        folders.append(str(Path(getattr(sys, "_MEIPASS", ROOT)) / "PySide6" / "translations"))
-    translator = QTranslator(app)
-    for folder in folders:
-        if translator.load(QLocale(QLocale.Russian, QLocale.Russia), "qtbase", "_", folder):
-            app.installTranslator(translator)
-            return
-    logging.getLogger("flowzap").warning("Перевод Qt (qtbase_ru.qm) не найден — стандартные кнопки по-английски")
-
-
 GC_INTERVAL_MS = 1000
 # Полная сборка — раз в 10 минут: каждая обходит все объекты (20+ мс в
 # главном потоке), а раз в минуту — 1440 раз в сутки и в трее
@@ -408,7 +391,7 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)  # закрытие окна сворачивает в трей, не завершает процесс
     _collect_garbage_on_gui_thread(app)
-    _install_qt_translation(app)
+    set_language(language_for({}))
 
     # Single-instance — до создания manager/MainWindow: если это второй
     # запуск и первый экземпляр отозвался, второму дальше делать нечего.
@@ -423,6 +406,7 @@ def main() -> None:
     cleanup_old_update_leftovers(ROOT)
 
     config = load_config(CONFIG_PATH)
+    set_language(language_for(config))
     config["_app_dir"] = str(ROOT)
 
     # Вернуть прежнюю папку после прерванной замены до чтения пресетов и
@@ -434,14 +418,14 @@ def main() -> None:
         recover_interrupted_update(core_dir)
     except Exception:
         log.exception("Не удалось восстановить прерванное обновление zapret")
-        QMessageBox.warning(None, "FlowZap", "Не удалось восстановить zapret после обновления. Подробности в логе.")
+        QMessageBox.warning(None, "FlowZap", localized(tr("Не удалось восстановить zapret после обновления. Подробности в логе.")))
         sys.exit(1)
 
     try:
         recover_tg_update(ROOT / "tgproxy")
     except Exception:
         log.exception("Не удалось восстановить прерванное обновление Telegram Proxy")
-        QMessageBox.warning(None, "FlowZap", "Не удалось восстановить Telegram Proxy после обновления. Подробности в логе.")
+        QMessageBox.warning(None, "FlowZap", localized(tr("Не удалось восстановить Telegram Proxy после обновления. Подробности в логе.")))
         sys.exit(1)
 
     try:
@@ -472,10 +456,10 @@ def main() -> None:
     if broken:
         QMessageBox.warning(
             None, "FlowZap",
-            "Файл настроек config.toml повреждён или в нём ошибка — FlowZap запущен "
-            "с настройками по умолчанию.\n\n"
-            f"Прежний файл сохранён рядом как {broken}: "
-            "из него можно вернуть свои DNS-серверы и секрет TG Proxy.",
+            localized(tr(
+                "Файл настроек config.toml повреждён или в нём ошибка — FlowZap запущен с настройками по "
+                "умолчанию.\n\nПрежний файл сохранён рядом как {0}: из него можно вернуть свои DNS-серверы "
+                "и секрет TG Proxy.", broken)),
         )
     if config.pop("_tgproxy_new_secret", False):
         # Иначе при следующем запуске секрет был бы другим, и прокси,

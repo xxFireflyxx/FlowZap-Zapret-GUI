@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QPushButton, QSizePolicy, QWidget,
 )
 
+from ui.i18n import caption_width, set_localized, set_text
 from ui.theme import deepen, theme, _mix
 from ui.widgets.base import Glyph, button, glyph_font
 
@@ -35,7 +36,7 @@ class Switch(QAbstractButton):
         super().__init__(parent)
         if large:
             self._TRACK_W, self._TRACK_H = 58, 32
-        self.setText(text)
+        set_text(self, text)
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -73,7 +74,7 @@ class Switch(QAbstractButton):
         super().showEvent(event)
 
     def sizeHint(self) -> QSize:
-        text_w = self.fontMetrics().horizontalAdvance(self.text()) + self._GAP if self.text() else 0
+        text_w = caption_width(self, self.fontMetrics()) + self._GAP if self.text() else 0
         return QSize(self._TRACK_W + text_w, max(self._TRACK_H, self.fontMetrics().height()) + 4)
 
     def paintEvent(self, _event) -> None:
@@ -115,7 +116,7 @@ class IconButton(QAbstractButton):
         super().__init__(parent)
         self._glyph = glyph
         self._danger = danger
-        self.setToolTip(tooltip)
+        set_localized(self, "setToolTip", tooltip)
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(size, size)
 
@@ -183,7 +184,7 @@ class FieldButton(QAbstractButton):
 
     def __init__(self, text: str = "", trailing: str = Glyph.CHEVRON, parent=None) -> None:
         super().__init__(parent)
-        self.setText(text)
+        set_text(self, text)
         self._secondary = ""
         self._trailing = trailing
         self._centered = False

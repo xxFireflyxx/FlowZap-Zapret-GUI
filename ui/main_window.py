@@ -4,6 +4,7 @@ import logging
 import sys
 import threading
 
+from ui.i18n import LANGUAGES, language_for, localized, set_language, set_localized, set_text, tr
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
@@ -21,8 +22,9 @@ from PySide6.QtWidgets import (
 
 from ui.theme import DEFAULT_THEME, theme
 from ui.widgets.animation import IntroSplash, cascade_hide, cascade_in, cascade_settle_ms, page_steps
-from ui.widgets.base import Glyph, dot_icon, label, set_tone
+from ui.widgets.base import Glyph, button, dot_icon, label, set_tone
 from ui.widgets.navigation import TabBar
+from ui.widgets.popup import open_options
 from ui.widgets.aurora import AuroraBackground
 from core.updates.app import find_exe_asset
 from core.updates.releases import FLOWZAP_REPO, get_latest_release
@@ -36,7 +38,7 @@ from ui.tabs.settings import SettingsTab
 
 log = logging.getLogger(__name__)
 
-TABS = ["Главная", "Параметры", "Обновления", "Настройки"]
+TABS = [tr("Главная"), tr("Параметры"), tr("Обновления"), tr("Настройки")]
 _UPDATES_TAB = 2
 _SETTINGS_TAB = 3
 
@@ -71,6 +73,8 @@ class MainWindow(QMainWindow):
         self.config = config or {}
         self.config_path = config_path
         self.manager = manager
+        self._language = language_for(self.config)
+        set_language(self._language)
 
         self.setWindowTitle("FlowZap")
         # Уже 1000 блок «Пресеты» (строка «ЛУЧШИЙ» с чипами сервисов) не
@@ -120,14 +124,14 @@ class MainWindow(QMainWindow):
         self._announcement_timer.timeout.connect(self._fetch_announcements)
         self._start_update_autocheck()
 
-    def save_config(self) -> None:
+    def save_config(self) -> bool:
         if not self.config_path:
-            return
+            return False
         if self.config.get("_config_readonly"):
             # При запуске config.toml не прочитался — настройки по умолчанию
             # затёрли бы настоящие (см. load_config в main.py)
             logging.getLogger(__name__).warning("config.toml не сохранён: при запуске он не прочитался")
-            return
+            return False
         import os
         import time
         import tomli_w
@@ -144,7 +148,7 @@ class MainWindow(QMainWindow):
             for attempt in range(4):
                 try:
                     os.replace(tmp, self.config_path)
-                    return
+                    return True
                 except PermissionError:
                     if attempt == 3:
                         raise
@@ -155,6 +159,7 @@ class MainWindow(QMainWindow):
                 tmp.unlink()
             except OSError:
                 pass
+        return False
 
     def start_announcements_fetch(self) -> None:
         self._fetch_announcements(include_repairs=True)
@@ -473,11 +478,22 @@ class MainWindow(QMainWindow):
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(6)
         right_l.addStretch(1)
+        self._mode_box = QWidget()
+        mode_l = QHBoxLayout(self._mode_box)
+        mode_l.setContentsMargins(0, 0, 0, 0)
+        mode_l.setSpacing(5)
         self._mode_icon = label("", role="glyph")
-        self._mode_text = label("", role="hint")
-        right_l.addWidget(self._mode_icon)
-        right_l.addWidget(self._mode_text)
-        self._mode_box = right
+        self._mode_text = label("", role="hint", wrap=True)
+        self._mode_text.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        mode_l.addWidget(self._mode_icon)
+        mode_l.addWidget(self._mode_text)
+        right_l.addWidget(self._mode_box)
+
+        self._language_button = button("", variant="language")
+        self._language_button.setFixedWidth(60)
+        self._language_button.clicked.connect(self._open_languages)
+        self._update_language_button()
+        right_l.addWidget(self._language_button)
         layout.addWidget(right)
         # Пока службы нет, проверяем раз в 3 с: её ставят по первому включению
         # обхода или DNS, и надпись должна смениться сразу, а не после перезапуска.
@@ -486,6 +502,29 @@ class MainWindow(QMainWindow):
         self._mode_timer.timeout.connect(self._refresh_mode)
         self._refresh_mode()
         return bar
+
+    def _update_language_button(self) -> None:
+        self._language_button.setText(self._language.upper() + "  ▾")
+        tip = tr("Язык интерфейса")
+        set_localized(self._language_button, "setToolTip", tip)
+        set_localized(self._language_button, "setAccessibleName", tip)
+
+    def _open_languages(self) -> None:
+        options = [(code, name, "", None) for code, name in LANGUAGES.items()]
+        open_options(self._language_button, options, self._language, self._change_language,
+                     width=144, align_right=True)
+
+    def _change_language(self, language: str) -> None:
+        if language == self._language:
+            return
+        self._language = language
+        self.config.setdefault("ui", {})["language"] = language
+        set_language(language)
+        self._update_language_button()
+        self._tabs.refresh_indicator()
+        self._refresh_tray()
+        if self.config_path and not self.save_config():
+            QMessageBox.warning(self, "FlowZap", localized(tr("Не удалось сохранить выбранный язык.")))
 
     def _refresh_mode(self) -> None:
         """Надпись в правом углу шапки: как FlowZap получает права для обхода и DNS."""
@@ -496,17 +535,17 @@ class MainWindow(QMainWindow):
         via_service = service_client.service_installed()
         admin = not via_service and service_client.is_admin()
         ok = admin or via_service
-        self._mode_icon.setText(Glyph.SHIELD if ok else Glyph.WARNING)
+        set_text(self._mode_icon, Glyph.SHIELD if ok else Glyph.WARNING)
         set_tone(self._mode_icon, "muted" if ok else "warning")
-        self._mode_text.setText("Администратор" if admin else ("Фоновая служба" if via_service
-                                                                else "Без прав администратора"))
+        set_text(self._mode_text, tr("Администратор") if admin else (tr("Фоновая служба") if via_service
+                                                                else tr("Без прав администратора")))
         set_tone(self._mode_text, None if ok else "warning")
         if via_service:
-            self._mode_box.setToolTip("Обход и DNS работают через фоновую службу FlowZap — права администратора не нужны.")
+            set_localized(self._mode_box, "setToolTip", tr("Обход и DNS работают через фоновую службу FlowZap — права администратора не нужны."))
         elif not admin:
-            self._mode_box.setToolTip("Нужна фоновая служба FlowZap: «Настройки» → «Фоновая служба» → «Установить».")
+            set_localized(self._mode_box, "setToolTip", tr("Нужна фоновая служба FlowZap: «Настройки» → «Фоновая служба» → «Установить»."))
         else:
-            self._mode_box.setToolTip("")
+            set_localized(self._mode_box, "setToolTip", "")
         if ok:
             self._mode_timer.stop()
         elif not self._mode_timer.isActive():
@@ -664,7 +703,9 @@ class MainWindow(QMainWindow):
         # главной: точка — состояние, справа пресет / сервер, щелчок нажимает
         # тумблер плитки
         self._tray_menu = QMenu()
-        self._tray_menu.addAction("Открыть FlowZap").triggered.connect(self._restore_from_tray)
+        open_action = self._tray_menu.addAction("")
+        set_text(open_action, tr("Открыть FlowZap"))
+        open_action.triggered.connect(self._restore_from_tray)
         self._tray_menu.addSeparator()
         self._tray_actions = {}
         for key in ("zapret", "dns", "tg"):
@@ -672,7 +713,9 @@ class MainWindow(QMainWindow):
             action.triggered.connect(partial(self._on_tray_toggle, key))
             self._tray_actions[key] = action
         self._tray_menu.addSeparator()
-        self._tray_menu.addAction("Выход").triggered.connect(self._quit)
+        quit_action = self._tray_menu.addAction("")
+        set_text(quit_action, tr("Выход"))
+        quit_action.triggered.connect(self._quit)
         self._tray_menu.aboutToShow.connect(self._refresh_tray)
         self.tray.setContextMenu(self._tray_menu)
 
@@ -690,15 +733,15 @@ class MainWindow(QMainWindow):
         colors = {"on": p.success, "off": p.text_muted, "busy": p.accent, "pending": p.accent, "error": p.error}
         for key, title, detail, state in self.dashboard.tray_items():
             action = self._tray_actions[key]
-            action.setText(f"{title}\t{detail}")    # после \t — колонкой справа
+            set_text(action, title + "\t" + detail)    # после \t — колонкой справа
             action.setIcon(dot_icon(colors[state], 12))
             action.setEnabled(state != "busy")
         self._refresh_tray_tooltip()
 
     def _refresh_tray_tooltip(self) -> None:
         tip = self.dashboard.tray_tooltip()
-        if tip != self.tray.toolTip():
-            self.tray.setToolTip(tip)
+        if localized(tip) != self.tray.toolTip():
+            set_localized(self.tray, "setToolTip", tip)
 
     def _on_tray_toggle(self, key: str, _checked: bool = False) -> None:
         if not self.dashboard.tray_toggle(key):
@@ -746,8 +789,8 @@ class MainWindow(QMainWindow):
         from core.updates.tgproxy import is_installing as tg_installing
         if is_installing() or self.dashboard._installing_core or tg_installing() or getattr(self.dashboard, "_tg_installing", False):
             answer = QMessageBox.question(
-                self, "Обновление",
-                "Идёт обновление. Прервать его и выйти?",
+                self, localized(tr("Обновление")),
+                localized(tr("Идёт обновление. Прервать его и выйти?")),
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if answer != QMessageBox.Yes:
                 return

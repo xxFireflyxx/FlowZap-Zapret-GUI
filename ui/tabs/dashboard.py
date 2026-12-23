@@ -25,9 +25,12 @@ DNS — тумблер читает активную пару из config["dns"]
 
 import logging
 import time
+from datetime import datetime
 import threading
 from pathlib import Path
 
+from ui.i18n import join_text, set_localized, set_text, tr
+from ui.operation_text import operation_text
 from PySide6.QtCore import QEasingCurve, Qt, Signal, QTimer, QPointF, QRectF, QSize
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
@@ -87,20 +90,20 @@ _STATUS_COLORS = {
 }
 
 _STATUS_LEGEND = [
-    ("success",    "Работает"),
-    ("warning",    "Частично"),
-    ("error",      "Не работает"),
-    ("accent",     "Идёт проверка"),
-    ("text_muted", "Не проверялся"),
+    ("success",    tr("Работает")),
+    ("warning",    tr("Частично")),
+    ("error",      tr("Не работает")),
+    ("accent",     tr("Идёт проверка")),
+    ("text_muted", tr("Не проверялся")),
 ]
 
 # (подпись, tone подписи, цвет точки)
 _SERVICE_STATE_LABELS = {
-    ServiceState.STOPPED:  ("Остановлен",  None,      "text_muted"),
-    ServiceState.STARTING: ("Запускается", "warning", "warning"),
-    ServiceState.RUNNING:  ("Активен",     "success", "success"),
-    ServiceState.STOPPING: ("Остановка",   "warning", "warning"),
-    ServiceState.ERROR:    ("Ошибка",      "error",   "error"),
+    ServiceState.STOPPED:  (tr("Выключен"),       None,      "text_muted"),
+    ServiceState.STARTING: (tr("Запуск…"),   "warning", "warning"),
+    ServiceState.RUNNING:  (tr("Включён"),        "success", "success"),
+    ServiceState.STOPPING: (tr("Остановка…"), "warning", "warning"),
+    ServiceState.ERROR:    (tr("Ошибка"),      "error",   "error"),
 }
 
 # Фоновая перепроверка пресетов (changelog v0.5.1) — раз в 3 дня, и
@@ -173,24 +176,24 @@ def _status_word(status: PingStatus, counts: tuple[int, int] | None,
         full, part, fail = _service_groups(services)
         tone = {PingStatus.OK: None, PingStatus.WARN: "warning"}.get(status, "error")
         if not part and not fail:
-            return f"{', '.join(full)} работают", tone
+            return tr("{0} работают", ', '.join(full)), tone
         pieces = []
         if full:
-            pieces.append("работают: " + ", ".join(full))
+            pieces.append(tr("работают: ") + ", ".join(full))
         if part:
-            pieces.append("частично: " + ", ".join(part))
+            pieces.append(tr("частично: ") + ", ".join(part))
         if fail:
-            pieces.append("нет: " + ", ".join(fail))
-        return " · ".join(pieces), tone
+            pieces.append(tr("нет: ") + ", ".join(fail))
+        return join_text(" · ", pieces), tone
     if status == PingStatus.OK:
-        return ("Discord и YouTube открываются" if total and ok == total else f"{ok} из {total} проверок"), None
+        return (tr("Discord и YouTube открываются") if total and ok == total else tr("{0} из {1} проверок", ok, total)), None
     if status == PingStatus.WARN:
-        return (f"частично · {ok} из {total} проверок" if total else "работает частично"), "warning"
+        return (tr("частично · {0} из {1} проверок", ok, total) if total else tr("работает частично")), "warning"
     if status == PingStatus.FAIL:
-        return "не работает", "error"
+        return tr("не работает"), "error"
     if status == PingStatus.CHECKING:
-        return "проверяется…", "accent"
-    return "не проверялся", "muted"
+        return tr("проверяется…"), "accent"
+    return tr("не проверялся"), "muted"
 
 
 def _service_chips(services: dict, role: str) -> QHBoxLayout:
@@ -203,7 +206,7 @@ def _service_chips(services: dict, role: str) -> QHBoxLayout:
     for name, (ok, total) in services.items():
         tone = "success" if total and ok == total else ("warning" if ok else "error")
         chip = label(name if tone != "warning" else f"{name} {ok}/{total}", role=role, tone=tone)
-        chip.setToolTip(f"{name}: открылось {ok} из {total} адресов")
+        set_localized(chip, "setToolTip", tr("{0}: открылось {1} из {2} адресов", name, ok, total))
         chips.addWidget(chip, alignment=Qt.AlignVCenter)
     chips.addStretch(1)
     return chips
@@ -263,7 +266,7 @@ class ServiceTile(QFrame):
         # шрифтом в узком окне раздвигало ряд, и правая плитка уходила за край
         self.state = _ElideLabel()
         self.state.setProperty("role", "status")
-        self.state.set_full_text("Выключен")
+        set_localized(self.state, "set_full_text", tr("Выключен"))
         names.addWidget(self.state)
         top.addLayout(names, stretch=1)
         self.switch = Switch(large=True)
@@ -294,7 +297,9 @@ class ServiceTile(QFrame):
         self._user_toggled = not self.property("active")
 
     def set_state(self, active: bool, text: str, tone: str | None = None) -> None:
-        self.state.set_full_text(text)
+        if self.property("error"):
+            text, tone = tr("Ошибка"), "error"
+        set_localized(self.state, "set_full_text", text)
         set_tone(self.state, tone or ("accent" if active else None))
         self.badge.set_active(active)
         if self.property("active") != active:
@@ -310,10 +315,11 @@ class ServiceTile(QFrame):
             self.setProperty("error", error)
             restyle(self)
         if error:
+            self.set_state(self.property("active"), tr("Ошибка"), "error")
             shake(self)
 
     def set_hint(self, text: str, tone: str | None = None) -> None:
-        self.hint.setText(text)
+        set_text(self.hint, text)
         set_tone(self.hint, tone)
 
 
@@ -342,7 +348,7 @@ class _PresetRow(QFrame):
         name_box.setSpacing(8)
         name_box.addWidget(label(preset["name"], role="strong" if active else None), alignment=Qt.AlignVCenter)
         if active:
-            name_box.addWidget(label("сейчас", role="pill", tone="accent"), alignment=Qt.AlignVCenter)
+            name_box.addWidget(label(tr("сейчас"), role="pill", tone="accent"), alignment=Qt.AlignVCenter)
         name_box.addStretch(1)
         row.addWidget(name_col)
         if services and status in (PingStatus.OK, PingStatus.WARN, PingStatus.FAIL):
@@ -352,12 +358,12 @@ class _PresetRow(QFrame):
         else:
             text, tone = _status_word(status, counts, services)
             status_lbl = label(text, role="muted", tone=tone if tone != "muted" else None)
-            status_lbl.setToolTip(text)
+            set_localized(status_lbl, "setToolTip", text)
             row.addWidget(status_lbl, stretch=1)
         dot = StatusDot(9)
         dot.set_color(_STATUS_COLORS.get(status, "text_muted"))
         row.addWidget(dot)
-        pick = button("Выбрать", variant="link")
+        pick = button(tr("Выбрать"), variant="link")
         pick.setFixedWidth(96)
         pick.clicked.connect(lambda: self.picked.emit(preset))
         row.addWidget(pick)
@@ -428,13 +434,14 @@ class PresetsPanel(QFrame):
 
         head = QHBoxLayout()
         head.setSpacing(8)
-        head.addWidget(label("Пресеты", role="section"))
+        head.addWidget(label(tr("Пресеты"), role="section"))
         head.addWidget(HelpIcon(
-            "Пресеты — стратегии обхода из Flowseal/zapret-discord-youtube. Проверка по очереди "
-            "запускает каждый пресет и смотрит, открываются ли Discord, YouTube, Google и "
-            "Cloudflare — каждый по нескольким адресам (список Flowseal, utils/targets.txt). "
-            "Лучший — тот, с которым полностью работают Discord и YouTube, потом остальные "
-            "сервисы, а при равенстве — самый быстрый.",
+            tr(
+                "Пресеты — стратегии обхода из Flowseal/zapret-discord-youtube. Проверка по очереди "
+                "запускает каждый пресет и смотрит, открываются ли Discord, YouTube, Google и Cloudflare "
+                "— каждый по нескольким адресам (список Flowseal, utils/targets.txt). Лучший — тот, с "
+                "которым полностью работают Discord и YouTube, потом остальные сервисы, а при равенстве —"
+                " самый быстрый."),
             legend=_STATUS_LEGEND,
         ))
         head.addSpacing(6)
@@ -448,12 +455,11 @@ class PresetsPanel(QFrame):
         self._message_timer.setSingleShot(True)
         self._message_timer.setInterval(self.MESSAGE_MS)
         self._message_timer.timeout.connect(lambda: self.set_message(""))
-        self.btn_check = button("Проверить заново", variant="ghost")
-        self.btn_check.setToolTip("По очереди запустить каждый пресет и проверить, открываются ли "
-                                  "Discord, YouTube, Google и Cloudflare")
+        self.btn_check = button(tr("Проверить заново"), variant="ghost")
+        set_localized(self.btn_check, "setToolTip", tr("По очереди запустить каждый пресет и проверить, открываются ли Discord, YouTube, Google и Cloudflare"))
         head.addWidget(self.btn_check)
-        self.btn_game = button("Game Filter: выкл  ▾")
-        self.btn_game.setToolTip("Обход для онлайн-игр")
+        self.btn_game = button(tr("Game Filter: выкл  ▾"))
+        set_localized(self.btn_game, "setToolTip", tr("Обход для онлайн-игр"))
         head.addWidget(self.btn_game)
         self.btn_youtube_ws = button("YouTube WS  ▾")
         self.btn_youtube_ws.hide()
@@ -534,12 +540,12 @@ class PresetsPanel(QFrame):
         MESSAGE_MS, потом шапка возвращается к дате. "" — сразу вернуть."""
         self._message_timer.stop()
         if text:
-            self._meta.set_full_text(text)
+            set_localized(self._meta, "set_full_text", text)
             set_tone(self._meta, tone)
             if tone != "accent":
                 self._message_timer.start()
         else:
-            self._meta.set_full_text(self._meta_text)
+            set_localized(self._meta, "set_full_text", self._meta_text)
             set_tone(self._meta, None)
 
     # ── отрисовка ──
@@ -547,27 +553,28 @@ class PresetsPanel(QFrame):
         _clear_layout(self._body)
 
         if self._ping.checked_at:
-            when = time.strftime("%d.%m.%Y", time.localtime(self._ping.checked_at))
-            self._meta_text = f"проверка {when} · {len(self._presets)} пресетов"
+            when = datetime.fromtimestamp(self._ping.checked_at)
+            self._meta_text = tr("проверка {0:%d.%m.%Y} · {1} пресетов", when, len(self._presets))
         else:
-            self._meta_text = f"{len(self._presets)} пресетов" if self._presets else ""
+            self._meta_text = tr("{0} пресетов", len(self._presets)) if self._presets else ""
         if not self._message_timer.isActive() and self._meta.property("tone") in (None, ""):
-            self._meta.set_full_text(self._meta_text)
-        self.btn_check.setText("Проверить заново" if self._ping.checked_at else "Проверить")
+            set_localized(self._meta, "set_full_text", self._meta_text)
+        set_text(self.btn_check, tr("Проверить заново") if self._ping.checked_at else tr("Проверить пресеты"))
         self.btn_check.setVisible(bool(self._presets))
 
         if not self._presets:
             self._body.addWidget(label(
-                "Пресеты не установлены. Включите обход — zapret скачается и установится автоматически.",
+                tr("Пресеты не установлены. Включите обход — zapret скачается и установится автоматически."),
                 role="muted", wrap=True))
             return
 
         ranked = self.ranked()
         if not ranked:
-            text = ("Пресеты ещё не проверялись. Нажмите «Проверить» — FlowZap по очереди попробует "
-                    "каждый и найдёт рабочий (около пары минут)."
+            text = (tr(
+                "Пресеты ещё не проверялись. Нажмите «Проверить» — FlowZap по очереди попробует каждый и "
+                "найдёт рабочий (около пары минут).")
                     if not self._ping.checked_at else
-                    "Ни один пресет не прошёл последнюю проверку. Проверьте ещё раз или выберите пресет вручную.")
+                    tr("Ни один пресет не прошёл последнюю проверку. Проверьте ещё раз или выберите пресет вручную."))
             self._body.addWidget(label(text, role="muted", wrap=True))
             self._body.addLayout(self._footer(0))
             return
@@ -600,7 +607,7 @@ class PresetsPanel(QFrame):
         head_row = QHBoxLayout(head)
         head_row.setContentsMargins(0, 0, 0, 0)
         head_row.setSpacing(14)
-        head_row.addWidget(label("ЛУЧШИЙ", role="badge"))
+        head_row.addWidget(label(tr("ЛУЧШИЙ"), role="badge", center_english=True))
         head_row.addWidget(label(best["name"], role="value"))
         head_row.addStretch(1)
         row.addWidget(head)
@@ -612,11 +619,11 @@ class PresetsPanel(QFrame):
             row.addWidget(label(text, role="pill", tone="accent" if tone is None else tone))
         row.addStretch(1)
         if self._selected and self._selected["name"] == best["name"]:
-            used = label("Используется", role="strong", tone="accent")
+            used = label(tr("Используется"), role="strong", tone="accent", center_english=True)
             used.setContentsMargins(0, 0, 8, 0)
             row.addWidget(used)
         else:
-            use = button("Использовать", variant="primary")
+            use = button(tr("Использовать"), variant="primary")
             use.setMinimumHeight(40)
             use.clicked.connect(lambda: self.select_preset(best))
             row.addWidget(use)
@@ -626,12 +633,12 @@ class PresetsPanel(QFrame):
         row = QHBoxLayout()
         row.setSpacing(8)
         if others:
-            more = button(("Свернуть  ▴" if self._expanded else f"Ещё {others} подходящих  ▾"), variant="ghost")
+            more = button((tr("Свернуть  ▴") if self._expanded else tr("Ещё {0} подходящих  ▾", others)), variant="ghost")
             more.clicked.connect(self._toggle_expanded)
             row.addWidget(more)
         row.addStretch(1)
-        all_btn = button(f"Все пресеты ({len(self._presets)})", variant="ghost")
-        all_btn.setToolTip("Выбрать любой пресет вручную")
+        all_btn = button(tr("Все пресеты ({0})", len(self._presets)), variant="ghost")
+        set_localized(all_btn, "setToolTip", tr("Выбрать любой пресет вручную"))
         all_btn.clicked.connect(lambda: self._open_all(all_btn))
         row.addWidget(all_btn)
         return row
@@ -646,11 +653,11 @@ class PresetsPanel(QFrame):
         читался; он — в подсказке."""
         name = preset["name"]
         status = self.status_of(name)
-        short = {PingStatus.OK: "работает", PingStatus.WARN: "частично",
-                 PingStatus.FAIL: "не работает", PingStatus.CHECKING: "проверяется…"}.get(status, "не проверялся")
+        short = {PingStatus.OK: tr("работает"), PingStatus.WARN: tr("частично"),
+                 PingStatus.FAIL: tr("не работает"), PingStatus.CHECKING: tr("проверяется…")}.get(status, tr("не проверялся"))
         detail, _tone = _status_word(status, self._ping.get_counts(name), self._ping.get_services(name))
-        tip = "\n".join(t for t in (detail, preset.get("desc", "")) if t)
-        return dot_icon(_status_color(status)), f"{name}   ·   {short}", tip
+        tip = join_text("\n", (text for text in (detail, preset.get("desc", "")) if text))
+        return dot_icon(_status_color(status)), name + "   ·   " + short, tip
 
     def _update_all_item(self, name: str) -> None:
         """Открытый список «Все пресеты» — обновить строку пресета сразу
@@ -661,8 +668,8 @@ class PresetsPanel(QFrame):
         item = items[name]
         icon, text, tip = self._all_item_view(item.data(Qt.UserRole))
         item.setIcon(icon)
-        item.setText(text)
-        item.setToolTip(tip)
+        set_text(item, text)
+        set_localized(item, "setToolTip", tip)
 
     def _open_all(self, anchor: QWidget) -> None:
         popup, layout = make_popup(anchor)
@@ -682,9 +689,11 @@ class PresetsPanel(QFrame):
         popup.destroyed.connect(_forget)
         for preset in self._presets:
             icon, text, tip = self._all_item_view(preset)
-            item = QListWidgetItem(icon, text)
+            item = QListWidgetItem()
+            item.setIcon(icon)
+            set_text(item, text)
             item.setData(Qt.UserRole, preset)
-            item.setToolTip(tip)
+            set_localized(item, "setToolTip", tip)
             list_widget.addItem(item)
             self._all_items[preset["name"]] = item
             if self._selected and preset["name"] == self._selected["name"]:
@@ -850,7 +859,7 @@ class DashboardTab(QWidget):
         # Тумблер заблокирован, пока не убран exe автора из старой схемы (до 1.1):
         # если он запущен из нашей папки, он держит тот же порт.
         self._sw_tg.setEnabled(False)
-        self._tile_tg.set_state(False, "Проверяю состояние…")
+        self._tile_tg.set_state(False, tr("Проверяю состояние…"))
         self._tg.migrate_legacy_async(lambda: self._tgMigrated.emit())
         self._restore_dns()
 
@@ -1111,7 +1120,7 @@ class DashboardTab(QWidget):
         return {
             "id": f"{self.REPAIR_PREFIX}{repair['id']}", "title": repair["title"],
             "text": repair["text"], "tone": "warning", "link": "", "link_text": "",
-            "action": "Исправить…", "close_tip": "Скрыть до следующего запуска FlowZap",
+            "action": tr("Исправить…"), "close_tip": tr("Скрыть до следующего запуска FlowZap"),
         }
 
     def _repair_bar(self, aid: str) -> AnnouncementBar | None:
@@ -1134,18 +1143,18 @@ class DashboardTab(QWidget):
                 repairs_core.launch_detached(repair, root, GUI_VERSION)
             except Exception as e:
                 log.error(f"Исправление «{repair['id']}» не запустилось: {e}")
-                bar.set_text(f"Не удалось запустить исправление: {e}", "error")
+                bar.set_text(tr("Не удалось запустить исправление: {0}", e), "error")
                 return
             # Результат узнать неоткуда: FlowZap закрывается, скрипт работает
             # без него. Считаем применённым, иначе оно предлагалось бы снова
             # и после успеха.
             self._mark_repair_done(repair["id"])
-            bar.set_text("Исправление запущено — FlowZap закроется и запустится снова.")
+            bar.set_text(tr("Исправление запущено — FlowZap закроется и запустится снова."))
             bar.set_action(None)
             QTimer.singleShot(400, QApplication.quit)
             return
-        bar.set_text("Выполняю исправление…")
-        bar.set_action("Исправляю…", enabled=False)
+        bar.set_text(tr("Выполняю исправление…"))
+        bar.set_action(tr("Исправляю…"), enabled=False)
         repairs_core.run_async(repair, root, GUI_VERSION,
                                on_done=lambda ok, msg: self._repairDone.emit(aid, ok, msg))
 
@@ -1157,13 +1166,14 @@ class DashboardTab(QWidget):
         if bar is None:
             return
         if ok:
-            bar.set_text("Готово — исправление применено.", "success")
+            bar.set_text(tr("Готово — исправление применено."), "success")
             bar.set_action(None)
         else:
             self._repair_failed.add(aid)
-            bar.set_text(f"Не получилось: {message}. Подробности — в logs/{repairs_core.LOG_NAME}; "
-                         "FlowZap предложит исправление снова при следующем запуске.", "error")
-            bar.set_action("Открыть лог")
+            bar.set_text(tr(
+                "Не получилось: {0}. Подробности — в logs/{1}; FlowZap предложит исправление снова при "
+                "следующем запуске.", message, repairs_core.LOG_NAME), "error")
+            bar.set_action(tr("Открыть лог"))
 
     def _mark_repair_done(self, rid: str) -> None:
         done = self._config.setdefault("repairs", {}).setdefault("done", [])
@@ -1185,9 +1195,10 @@ class DashboardTab(QWidget):
 
         # ── Обход (zapret) ──
         self._tile_zapret = ServiceTile(
-            Glyph.SHIELD, "Обход блокировок", "Пресет",
-            "Запускает zapret (winws.exe) с выбранным пресетом. Пресет выбирается "
-            "в блоке «Пресеты» ниже — там же видно, какой сейчас работает лучше всего.",
+            Glyph.SHIELD, tr("Обход блокировок"), tr("Пресет"),
+            tr(
+                "Запускает zapret (winws.exe) с выбранным пресетом. Пресет выбирается в блоке «Пресеты» "
+                "ниже — там же видно, какой сейчас работает лучше всего."),
         )
         self._sw_zapret = self._tile_zapret.switch
         self._sw_zapret.clicked.connect(self._on_toggle)
@@ -1205,10 +1216,11 @@ class DashboardTab(QWidget):
 
         # ── DNS ──
         self._tile_dns = ServiceTile(
-            Glyph.GLOBE, "Свой DNS", "Сервер",
-            "Переключает DNS сетевого адаптера на выбранный сервер. Список серверов — "
-            "во вкладке «Параметры». При отключении или выходе из FlowZap "
-            "восстанавливаются прежние настройки DNS.",
+            Glyph.GLOBE, tr("Свой DNS"), tr("Сервер"),
+            tr(
+                "Переключает DNS сетевого адаптера на выбранный сервер. Список серверов — во вкладке "
+                "«Параметры». При отключении или выходе из FlowZap восстанавливаются прежние настройки "
+                "DNS."),
         )
         self._sw_dns = self._tile_dns.switch
         self._sw_dns.clicked.connect(self._on_dns_toggle)
@@ -1220,15 +1232,16 @@ class DashboardTab(QWidget):
         # ── TG Proxy ──
         self._tile_tg = ServiceTile(
             Glyph.SEND, "Telegram Proxy", "Telegram",
-            "Локальный прокси для Telegram (TG WS Proxy от Flowseal) — работает внутри "
-            "FlowZap, отдельно от обхода. Telegram подключается к нему один раз, дальше "
-            "FlowZap сам видит, идёт ли он через прокси. Настройки — во вкладке «Параметры».",
+            tr(
+                "Локальный прокси для Telegram (TG WS Proxy от Flowseal) — работает внутри FlowZap, "
+                "отдельно от обхода. Telegram подключается к нему один раз, дальше FlowZap сам видит, "
+                "идёт ли он через прокси. Настройки — во вкладке «Параметры»."),
         )
         self._sw_tg = self._tile_tg.switch
         self._sw_tg.clicked.connect(self._on_tg_switch_clicked)
         # В слоте — либо кнопка подключения (пока Telegram ни разу не подключался
         # с текущими портом и секретом), либо состояние Telegram
-        self._btn_tg_open = FieldButton("Подключить в Telegram", trailing=Glyph.OPEN)
+        self._btn_tg_open = FieldButton(tr("Подключить в Telegram"), trailing=Glyph.OPEN)
         self._btn_tg_open.set_centered(True)
         self._btn_tg_open.clicked.connect(self.connect_telegram)
         self._tile_tg.slot.addWidget(self._btn_tg_open)
@@ -1241,8 +1254,8 @@ class DashboardTab(QWidget):
         self._tg_state_lbl = label("", role="value")
         status.addWidget(self._tg_state_lbl, alignment=Qt.AlignVCenter)
         status.addStretch(1)
-        self._btn_tg_reconnect = button("Подключить", variant="link")
-        self._btn_tg_reconnect.setToolTip("Открыть Telegram и подключить прокси заново")
+        self._btn_tg_reconnect = button(tr("Подключить"), variant="link")
+        set_localized(self._btn_tg_reconnect, "setToolTip", tr("Открыть Telegram и подключить прокси заново"))
         self._btn_tg_reconnect.clicked.connect(self.connect_telegram)
         status.addWidget(self._btn_tg_reconnect, alignment=Qt.AlignVCenter)
         self._tile_tg.slot.addWidget(self._tg_status_row)
@@ -1260,23 +1273,23 @@ class DashboardTab(QWidget):
         """Слот плитки обхода: текущий пресет, его итог проверки и подсказка о лучшем."""
         preset = self._presets_panel.selected_preset()
         if preset is None:
-            self._zapret_preset_lbl.set_full_text("не установлен")
+            set_localized(self._zapret_preset_lbl, "set_full_text", tr("не установлен"))
             self._zapret_dot.set_color("text_muted")
         else:
-            self._zapret_preset_lbl.set_full_text(preset["name"])
+            set_localized(self._zapret_preset_lbl, "set_full_text", preset["name"])
             self._zapret_dot.set_color(_STATUS_COLORS.get(self._presets_panel.status_of(preset["name"]), "text_muted"))
 
-        mode = {"tcp": "TCP", "udp": "UDP", "all": "TCP и UDP"}[self._game_filter_mode]
-        self._zapret_gf_chip.setText(f"+ Game Filter {mode}")
+        mode = {"tcp": "TCP", "udp": "UDP", "all": tr("TCP и UDP")}[self._game_filter_mode]
+        set_text(self._zapret_gf_chip, "+ Game Filter " + mode)
         self._zapret_gf_chip.setVisible(self._game_filter_enabled)
 
         if self._zapret_error:
-            reason = self._core_error or (self.manager.last_error if self.manager is not None else None)
+            reason = self._core_error or operation_text(self.manager.last_error if self.manager is not None else "")
             self._tile_zapret.set_hint(
-                reason or "winws.exe завершился с ошибкой — выберите другой пресет ниже и включите снова", "error")
+                reason or tr("winws.exe завершился с ошибкой — выберите другой пресет ниже и включите снова"), "error")
             return
         if preset is None:
-            self._tile_zapret.set_hint("Включите — zapret скачается и установится сам")
+            self._tile_zapret.set_hint(tr("Включите — zapret скачается и установится сам"))
             return
         if self._checking:
             # Подсказку не трогаем — остаётся вывод прошлой проверки. Новый
@@ -1284,21 +1297,21 @@ class DashboardTab(QWidget):
             return
         best = self._presets_panel.best()
         if best is None and self._ping_mgr.checked_at:
-            self._tile_zapret.set_hint("Ни один пресет не прошёл проверку — выберите вручную ниже", "warning")
+            self._tile_zapret.set_hint(tr("Ни один пресет не прошёл проверку — выберите вручную ниже"), "warning")
         elif best is None:
-            self._tile_zapret.set_hint("Пресеты не проверены — проверка в блоке ниже")
+            self._tile_zapret.set_hint(tr("Пресеты не проверены — проверка в блоке ниже"))
         elif best["name"] == preset["name"]:
-            self._tile_zapret.set_hint("Лучший по последней проверке")
+            self._tile_zapret.set_hint(tr("Лучший по последней проверке"))
         else:
-            self._tile_zapret.set_hint(f"Есть лучше: {best['name']} — в списке ниже ↓", "warning")
+            self._tile_zapret.set_hint(tr("Есть лучше: {0} — в списке ниже ↓", best['name']), "warning")
 
     # ── Game Filter (кнопка в блоке «Пресеты») ──
 
     _GAME_FILTER_OPTIONS = [
-        ("off", "Выключен", "Игровой трафик не трогается"),
-        ("tcp", "TCP", "Для игр с подключением по TCP"),
-        ("udp", "UDP", "Для большинства онлайн-игр и голоса"),
-        ("all", "TCP и UDP", "Максимальный охват, чуть больше нагрузка"),
+        ("off", tr("Выключен"), tr("Игровой трафик не трогается")),
+        ("tcp", "TCP", tr("Для игр с подключением по TCP")),
+        ("udp", "UDP", tr("Для большинства онлайн-игр и голоса")),
+        ("all", tr("TCP и UDP"), tr("Максимальный охват, чуть больше нагрузка")),
     ]
 
     def _open_game_filter_menu(self) -> None:
@@ -1307,8 +1320,9 @@ class DashboardTab(QWidget):
             self._presets_panel.btn_game,
             [(k, t, d, None) for k, t, d in self._GAME_FILTER_OPTIONS],
             current, self._on_game_filter_pick, width=300,
-            intro="Обход для онлайн-игр: игровые порты и списки. Нужен, только если не работают игры. "
-                  "Если обход включён, он перезапустится.",
+            intro=tr(
+                "Обход для онлайн-игр: игровые порты и списки. Нужен, только если не работают игры. Если "
+                "обход включён, он перезапустится."),
         )
 
     def _on_game_filter_pick(self, key: str) -> None:
@@ -1328,10 +1342,10 @@ class DashboardTab(QWidget):
         control.setVisible(modern)
         if modern:
             mode = read_youtube_ws(self._zapret_dir)
-            control.setText(f"YouTube WS: {mode if mode != 'disabled' else 'выкл'}  ▾")
+            set_text(control, tr("YouTube WS: {0}  ▾", mode if mode != 'disabled' else tr("выкл")))
 
     def _open_youtube_ws_menu(self) -> None:
-        choices = [(mode, "Выключено" if mode == "disabled" else mode, "", None)
+        choices = [(mode, tr("Выключено") if mode == "disabled" else mode, "", None)
                    for mode in YOUTUBE_WS_MODES]
         open_options(self._presets_panel.btn_youtube_ws, choices, read_youtube_ws(self._zapret_dir),
                       self._on_youtube_ws_pick, width=220)
@@ -1343,7 +1357,7 @@ class DashboardTab(QWidget):
             write_youtube_ws(self._zapret_dir, mode)
         except OSError:
             log.exception("Не удалось сохранить режим YouTube WS")
-            self._set_message("Не удалось сохранить YouTube WS", "error")
+            self._set_message(tr("Не удалось сохранить YouTube WS"), "error")
             return
         self._refresh_youtube_ws()
         self._restart_for_game_filter()
@@ -1398,7 +1412,7 @@ class DashboardTab(QWidget):
             self._check_after_stop = True
             self._resume_after_check = True
             self._btn_refresh.setEnabled(False)
-            self._set_message("Останавливаю обход для проверки пресетов…", "accent")
+            self._set_message(tr("Останавливаю обход для проверки пресетов…"), "accent")
             self.manager.stop_async()
             return
         self._checking = True
@@ -1411,7 +1425,7 @@ class DashboardTab(QWidget):
         # Ручной тест можно прервать кнопкой «Запустить» (см. _on_toggle);
         # автоматический (сразу после установки Core) — нет, ждём до конца.
         self._btn_toggle.setEnabled(not auto)
-        self._set_message("Проверка пресетов…", "accent")
+        self._set_message(tr("Проверка пресетов…"), "accent")
         self._presets_panel.progress.start(len(self._preset_menu.presets))
         self._ping_mgr.run_tests(self._preset_menu.presets, allow_install=user)
 
@@ -1420,7 +1434,7 @@ class DashboardTab(QWidget):
         if status == PingStatus.CHECKING:
             names = [p["name"] for p in self._preset_menu.presets]
             pos = names.index(name) + 1 if name in names else 0
-            self._set_message(f"Проверяю {pos} из {len(names)}: {name}…", "accent")
+            self._set_message(tr("Проверяю {0} из {1}: {2}…", pos, len(names), name), "accent")
             self._presets_panel.progress.set_done(pos - 1)
         self._refresh_zapret_tile()
 
@@ -1434,7 +1448,7 @@ class DashboardTab(QWidget):
         self._btn_toggle.setEnabled(not self._installing_core)
         self._presets_panel.btn_game.setEnabled(True)
         self._presets_panel.btn_youtube_ws.setEnabled(True)
-        self._set_message(msg, None if ok else "error")
+        self._set_message(operation_text(msg), None if ok else "error")
         self._preset_menu.render()
         self._refresh_zapret_tile()
         if not ok:
@@ -1478,22 +1492,21 @@ class DashboardTab(QWidget):
             else:
                 self._resume_after_check = False
                 self._btn_refresh.setEnabled(True)
-        text, tone, _dot = _SERVICE_STATE_LABELS.get(state, ("Неизвестно", None, "text_muted"))
+        text, tone, _dot = _SERVICE_STATE_LABELS.get(state, (tr("Неизвестно"), None, "text_muted"))
         if state == ServiceState.ERROR and not self._zapret_error:
             self._zapret_error = True
             self._tile_zapret.set_error(True)
         elif on:
             self._clear_zapret_error()
-        text = {ServiceState.RUNNING: "Работает", ServiceState.STOPPED: "Выключен"}.get(state, text)
         if self._zapret_error and state in (ServiceState.ERROR, ServiceState.STOPPED):
-            text, tone = "Ошибка", "error"
+            text, tone = tr("Ошибка"), "error"
         self._tile_zapret.set_state(state == ServiceState.RUNNING, text,
                                     tone if state != ServiceState.RUNNING else None)
         busy = state in (ServiceState.STARTING, ServiceState.STOPPING)
         self._sw_zapret.setEnabled(not busy and not self._installing_core)
         self._sw_zapret.setChecked(on)
         pid = self.manager.pid if self.manager is not None else None
-        self._sw_zapret.setToolTip(f"winws.exe · PID {pid}" if pid and on else "")
+        set_localized(self._sw_zapret, "setToolTip", f"winws.exe · PID {pid}" if pid and on else "")
         self._refresh_zapret_tile()
 
     def _show_zapret_busy(self) -> None:
@@ -1501,8 +1514,7 @@ class DashboardTab(QWidget):
         state = self.manager.state if self.manager is not None else ServiceState.STOPPED
         if state not in (ServiceState.STARTING, ServiceState.STOPPING):
             return
-        # Как у плиток DNS и TG Proxy: обычный цвет, «…ю…» (без жёлтого)
-        text = "Запускаю…" if state == ServiceState.STARTING else "Останавливаю…"
+        text = _SERVICE_STATE_LABELS[state][0]
         self._tile_zapret.set_state(self._tile_zapret.property("active"), text)
 
     # ── Game Filter ──────────────────────────────────
@@ -1514,9 +1526,9 @@ class DashboardTab(QWidget):
         self._game_filter_mode = mode if self._game_filter_enabled else "all"
 
     def _refresh_game_filter_ui(self) -> None:
-        mode = {"tcp": "TCP", "udp": "UDP", "all": "TCP и UDP"}[self._game_filter_mode]
-        self._presets_panel.btn_game.setText(
-            f"Game Filter: {mode if self._game_filter_enabled else 'выкл'}  ▾")
+        mode = {"tcp": "TCP", "udp": "UDP", "all": tr("TCP и UDP")}[self._game_filter_mode]
+        set_text(self._presets_panel.btn_game,
+            tr("Game Filter: {0}  ▾", mode if self._game_filter_enabled else tr("выкл")))
         self._refresh_zapret_tile()
 
     def _apply_game_filter_state(self) -> None:
@@ -1527,7 +1539,7 @@ class DashboardTab(QWidget):
             write_game_filter(self._zapret_dir, self._game_filter_mode if self._game_filter_enabled else "disabled")
         except OSError as exc:
             log.error(f"Не удалось обновить game_filter.enabled: {exc}")
-            self._set_message(f"Ошибка Game Filter: {exc}", "error")
+            self._set_message(tr("Ошибка Game Filter: {0}", exc), "error")
             self._init_game_filter_state()
             self._refresh_game_filter_ui()
             return
@@ -1578,7 +1590,7 @@ class DashboardTab(QWidget):
             # (_on_refresh_ping(auto=True)), клик до неё не доходит.
             self._pending_start_after_test = True
             self._btn_toggle.setEnabled(False)
-            self._set_message("Останавливаю проверку пресетов…", "accent")
+            self._set_message(tr("Останавливаю проверку пресетов…"), "accent")
             self._ping_mgr.stop_tests()
             return
 
@@ -1596,8 +1608,8 @@ class DashboardTab(QWidget):
             return
         self.set_component_updating("core", True)
         self._btn_toggle.setEnabled(False)
-        self._tile_zapret.set_state(False, "Установка…", "accent")
-        self._set_message("Пресеты не найдены — устанавливаю zapret…", "accent")
+        self._tile_zapret.set_state(False, tr("Установка…"), "accent")
+        self._set_message(tr("Пресеты не найдены — устанавливаю zapret…"), "accent")
 
         download_and_install_core(
             self._zapret_dir,
@@ -1606,23 +1618,23 @@ class DashboardTab(QWidget):
         )
 
     def _on_core_install_progress(self, msg: str) -> None:
-        self._set_message(msg, "accent")
+        self._set_message(operation_text(msg), "accent")
 
     def _on_core_install_done(self, ok: bool, msg: str) -> None:
         if self._shutting_down:
             return
         self.set_component_updating("core", False)
         self._btn_toggle.setEnabled(True)
-        self._tile_zapret.set_state(False, "Выключен")
-        self._set_message(msg, "success" if ok else "error")
+        self._tile_zapret.set_state(False, tr("Выключен"))
+        self._set_message(operation_text(msg), "success" if ok else "error")
 
         if not ok:
             log.error(f"Установка Core не удалась: {msg}")
             # Как у TG Proxy: красная плитка с причиной, пока не попробуют снова
             # (в шапке «Пресетов» сообщение гаснет через 8 с)
-            self._core_error = f"Не удалось установить zapret: {msg}"
+            self._core_error = tr("Не удалось установить zapret: {0}", operation_text(msg))
             self._zapret_error = True
-            self._tile_zapret.set_state(False, "Ошибка", "error")
+            self._tile_zapret.set_state(False, tr("Ошибка"), "error")
             self._tile_zapret.set_error(True)
             self._refresh_zapret_tile()
             return
@@ -1644,14 +1656,14 @@ class DashboardTab(QWidget):
         self._dns_restore_pending = False   # пользователь решил сам — отложенное не включаем
         pair = dns_manager.get_active_pair(self._config)
         if not self._dns_enabled and pair is None:
-            self._tile_dns.set_hint("Нет серверов — добавьте их во вкладке «Параметры»", "warning")
+            self._tile_dns.set_hint(tr("Нет серверов — добавьте их во вкладке «Параметры»"), "warning")
             self._sw_dns.setChecked(False)
             return
 
         target_enabled = not self._dns_enabled
         self._tile_dns.set_error(False)     # новая попытка — красное гаснет
         self._sw_dns.setEnabled(False)
-        self._tile_dns.set_state(target_enabled, "Применяю…")
+        self._tile_dns.set_state(target_enabled, tr("Запуск…") if target_enabled else tr("Остановка…"))
 
         self._apply_dns_async_tracked(target_enabled, pair, user=True)
         # Оптимистично фиксируем целевое состояние сразу — если применение
@@ -1683,7 +1695,7 @@ class DashboardTab(QWidget):
         if not ok:
             self._dns_reapply_pending = False   # новая пара применится при следующем включении
             self._refresh_dns_button_style()
-            self._tile_dns.set_hint(f"Не удалось: {error}", "error")
+            self._tile_dns.set_hint(tr("Не удалось: {0}", operation_text(error)), "error")
             self._tile_dns.set_error(True)  # как у обхода: тряска и красная плитка
             return
 
@@ -1699,24 +1711,24 @@ class DashboardTab(QWidget):
             return
         self._dns_enabled = False
         self._refresh_dns_button_style()
-        self._tile_dns.set_hint(f"Не удалось восстановить DNS: {error}", "error")
+        self._tile_dns.set_hint(tr("Не удалось восстановить DNS: {0}", operation_text(error)), "error")
         self._tile_dns.set_error(True)
 
     def _refresh_dns_button_style(self) -> None:
         self._sw_dns.setChecked(self._dns_enabled)
         pair = dns_manager.applied_pair() or dns_manager.get_active_pair(self._config)
         if pair is None:
-            self._dns_field.setText("Добавить сервер")
+            set_text(self._dns_field, tr("Добавить сервер"))
             self._dns_field.set_secondary("")
         else:
-            self._dns_field.setText(pair.get("name") or pair.get("ipv4_main") or "")
+            set_text(self._dns_field, pair.get("name") or pair.get("ipv4_main") or "")
             self._dns_field.set_secondary(pair.get("ipv4_main") or pair.get("ipv6_main") or "")
-        self._tile_dns.set_state(self._dns_enabled, "Включён" if self._dns_enabled else "Выключен")
+        self._tile_dns.set_state(self._dns_enabled, tr("Включён") if self._dns_enabled else tr("Выключен"))
         if getattr(self, "_dns_restore_pending", False):
             self._tile_dns.set_hint(self.DNS_PENDING_HINT, "accent")
         else:
-            self._tile_dns.set_hint("При выходе вернутся прежние настройки DNS" if self._dns_enabled
-                                    else "Сейчас используются системные настройки DNS")
+            self._tile_dns.set_hint(tr("При выходе вернутся прежние настройки DNS") if self._dns_enabled
+                                    else tr("Сейчас используются системные настройки DNS"))
 
     def _open_dns_menu(self) -> None:
         """Выбор активного сервера: он всегда первый в config["dns"]["pairs"]
@@ -1766,7 +1778,7 @@ class DashboardTab(QWidget):
             if self._save_config_fn:
                 self._save_config_fn()
 
-    DNS_PENDING_HINT = "Включится после проверки обновлений"
+    DNS_PENDING_HINT = tr("Включится после проверки обновлений")
 
     def _restore_dns(self) -> None:
         """При запуске: DNS был включён при выходе — включить снова. Если
@@ -1801,7 +1813,7 @@ class DashboardTab(QWidget):
             return
         log.info("Восстанавливаю DNS — был включён при выходе", extra={"section": "Восстановление при запуске"})
         self._sw_dns.setEnabled(False)
-        self._tile_dns.set_state(True, "Применяю…")
+        self._tile_dns.set_state(True, tr("Запуск…"))
         # Без окна установки службы: его показываем только на нажатие пользователя
         self._apply_dns_async_tracked(True, pair)
         self._dns_enabled = True
@@ -1826,7 +1838,7 @@ class DashboardTab(QWidget):
 
         self._tile_dns.set_error(False)
         self._sw_dns.setEnabled(False)
-        self._tile_dns.set_state(self._dns_enabled, "Применяю…")
+        self._tile_dns.set_state(self._dns_enabled, tr("Применяю…"))
 
         self._apply_dns_async_tracked(pair is not None, pair)
 
@@ -1858,7 +1870,7 @@ class DashboardTab(QWidget):
             self._install_tg_then_start()
             return
         self._sw_tg.setEnabled(False)
-        self._tile_tg.set_state(target_enabled, "Запускаю…" if target_enabled else "Останавливаю…")
+        self._tile_tg.set_state(target_enabled, tr("Запуск…") if target_enabled else tr("Остановка…"))
         self._tg_toggle_event.clear()
         self._tg_gen += 1
         self._tg_launch_app = target_enabled
@@ -1880,7 +1892,7 @@ class DashboardTab(QWidget):
         self._tg_installing = True
         self._sw_tg.setEnabled(False)
         self._sw_tg.setChecked(False)
-        self._tile_tg.set_state(False, "Установка…", "accent")
+        self._tile_tg.set_state(False, tr("Установка…"), "accent")
         self._refresh_tg_tile()
         download_and_install_tg_proxy(
             self._tg.dir,
@@ -1890,7 +1902,7 @@ class DashboardTab(QWidget):
 
     def _on_tg_install_progress(self, msg: str) -> None:
         if not msg.startswith(("✓", "✗")):
-            self._tile_tg.set_hint(msg, "accent")
+            self._tile_tg.set_hint(operation_text(msg), "accent")
 
     def _on_tg_install_done(self, ok: bool, msg: str) -> None:
         if self._shutting_down:
@@ -1898,7 +1910,7 @@ class DashboardTab(QWidget):
         self._tg_installing = False
         self._sw_tg.setEnabled(True)
         if not ok or not self._tg.is_available:
-            self._set_tg_error(f"Не удалось установить: {msg}")
+            self._set_tg_error(tr("Не удалось установить: {0}", operation_text(msg)))
             self._tg_open_after_start = False
             self._tg_restart_pending = False
             self._refresh_tg_tile()
@@ -1917,7 +1929,7 @@ class DashboardTab(QWidget):
         if not self._tg_restoring_off and (running or not error):
             self._remember_state("tgproxy", running)
         self._sw_tg.setEnabled(True)
-        self._set_tg_error("" if running else error)
+        self._set_tg_error("" if running else operation_text(error))
         # Запущен ли Telegram — не сбрасываем: он от прокси не зависит, иначе до
         # первой проверки точка мигала бы серым
         self._tg_clients, self._tg_wait_since, self._tg_rejected = [], None, False
@@ -1995,7 +2007,7 @@ class DashboardTab(QWidget):
             self._tg.stop()
             self._tg_running = False
             self._tg_clients, self._tg_rejected = [], False
-            self._set_tg_error("Telegram Proxy неожиданно остановился — подробности в logs/tgproxy.log")
+            self._set_tg_error(tr("Telegram Proxy неожиданно остановился — подробности в logs/tgproxy.log"))
             self._refresh_tg_tile()
             return
         self._tg_clients = list(clients)
@@ -2055,36 +2067,37 @@ class DashboardTab(QWidget):
         tg = self._tg.settings
         linked = tg_settings.is_linked(tg)
         if self._tg_installing:
-            return "installing", "Скачивается…", "Скачиваю Telegram Proxy — это нужно один раз", "accent"
+            return "installing", tr("Скачивается…"), tr("Скачиваю Telegram Proxy — это нужно один раз"), "accent"
         if not self._tg_running:
             if not linked:
-                kind, text = "connect", "Не подключён"
+                kind, text = "connect", tr("Не подключён")
             elif self._tg_app_running:
-                kind, text = "direct", "Без прокси"
+                kind, text = "direct", tr("Без прокси")
             else:
-                kind, text = "ready", "Не запущен"
+                kind, text = "ready", tr("Не запущен")
             if self._tg_error:
                 return kind, text, self._tg_error, "error"
             if kind == "direct":
-                return kind, text, "Telegram открыт, но работает без прокси — включите прокси на главной", None
+                return kind, text, tr("Telegram открыт, но работает без прокси — включите прокси на главной"), None
             if linked:
-                return kind, text, "Включите прокси — Telegram подключится сам", None
-            return kind, text, "Нажмите — прокси включится, а Telegram спросит «Подключить»", None
+                return kind, text, tr("Включите прокси — Telegram подключится сам"), None
+            return kind, text, tr("Нажмите — прокси включится, а Telegram спросит «Подключить»"), None
         if self._tg_rejected:
-            return ("rejected", "Старый секрет",
-                    "Telegram подключается со старым секретом или портом, и прокси его не пускает — "
-                    "нажмите «Подключить в Telegram» и подтвердите", "warning")
+            return ("rejected", tr("Старый секрет"),
+                    tr(
+                        "Telegram подключается со старым секретом или портом, и прокси его не пускает — нажмите "
+                        "«Подключить в Telegram» и подтвердите"), "warning")
         if self._tg_clients:
             names = ", ".join(dict.fromkeys(client_title(c) for c in self._tg_clients))
-            return "connected", "Подключён", f"Через прокси: {names}", None
+            return "connected", tr("Подключён"), tr("Через прокси: {0}", names), None
         if not linked:
-            return "connect", "Не подключён", "Нажмите и подтвердите в Telegram «Подключить»", None
+            return "connect", tr("Не подключён"), tr("Нажмите и подтвердите в Telegram «Подключить»"), None
         if not self._tg_app_running:
-            return "waiting", "Ждёт Telegram", "Запустите Telegram — он подключится сам", None
+            return "waiting", tr("Ждёт Telegram"), tr("Запустите Telegram — он подключится сам"), None
         if self._tg_wait_since is None or time.monotonic() - self._tg_wait_since < TG_CONNECT_GRACE_SEC:
-            return "connecting", "Подключается…", "Telegram запущен, ждём подключения", None
-        return ("bypass", "Не через прокси",
-                "Telegram запущен, но прокси не использует — нажмите «Подключить»", "warning")
+            return "connecting", tr("Подключается…"), tr("Telegram запущен, ждём подключения"), None
+        return ("bypass", tr("Не через прокси"),
+                tr("Telegram запущен, но прокси не использует — нажмите «Подключить»"), "warning")
 
     def _refresh_tg_tile(self) -> None:
         """Плитка — как у обхода: в слоте имя клиента и цветная точка (состояние
@@ -2093,7 +2106,7 @@ class DashboardTab(QWidget):
         kind, _text, _detail, _tone = self.tg_connection_status()
         if not self._tg_installing:
             self._sw_tg.setChecked(self._tg_running)
-            self._tile_tg.set_state(self._tg_running, "Работает" if self._tg_running else "Выключен")
+            self._tile_tg.set_state(self._tg_running, tr("Включён") if self._tg_running else tr("Выключен"))
         # Старый секрет — та же большая кнопка, что при первом подключении
         show_button = kind in ("connect", "rejected")
         self._btn_tg_open.setVisible(show_button)
@@ -2103,17 +2116,17 @@ class DashboardTab(QWidget):
         if kind != "connecting":
             self._tg_dot.set_color(TG_DOT_COLORS.get(kind, "text_muted"))
         names = list(dict.fromkeys(client_title(c) for c in self._tg_clients))
-        self._tg_state_lbl.setText(", ".join(names) if kind == "connected"
+        set_text(self._tg_state_lbl, ", ".join(names) if kind == "connected"
                                    else client_title(self._tg.settings.get("client") or "Telegram.exe"))
         self._btn_tg_reconnect.setVisible(kind == "bypass")
         if self._tg_error:
             self._tile_tg.set_hint(self._tg_error, "error")
         elif kind == "bypass":
-            self._tile_tg.set_hint("Telegram не использует прокси", "warning")
+            self._tile_tg.set_hint(tr("Telegram не использует прокси"), "warning")
         elif kind == "rejected":
-            self._tile_tg.set_hint("Telegram со старым секретом — нажмите и подтвердите", "warning")
+            self._tile_tg.set_hint(tr("Telegram со старым секретом — нажмите и подтвердите"), "warning")
         elif kind == "installing":
-            self._tile_tg.set_hint("Скачиваю Telegram Proxy…", "accent")
+            self._tile_tg.set_hint(tr("Скачиваю Telegram Proxy…"), "accent")
         else:
             self._tile_tg.set_hint("")
         self.tgStatusChanged.emit()
@@ -2126,7 +2139,7 @@ class DashboardTab(QWidget):
 
     # ── Меню в трее ──
 
-    TRAY_TITLES = {"zapret": "Обход", "dns": "DNS", "tg": "Telegram Proxy"}
+    TRAY_TITLES = {"zapret": tr("Обход"), "dns": "DNS", "tg": "Telegram Proxy"}
 
     def _tray_tiles(self) -> dict:
         return {"zapret": self._tile_zapret, "dns": self._tile_dns, "tg": self._tile_tg}
@@ -2139,38 +2152,36 @@ class DashboardTab(QWidget):
         preset = self._presets_panel.selected_preset()
         pair = dns_manager.applied_pair() or dns_manager.get_active_pair(self._config)
         details = {
-            "zapret": preset["name"] if preset else "работает",
-            "dns": (pair.get("name") or pair.get("ipv4_main") or "включён") if pair else "включён",
-            "tg": "работает",
+            "zapret": preset["name"] if preset else tr("работает"),
+            "dns": (pair.get("name") or pair.get("ipv4_main") or tr("включён")) if pair else tr("включён"),
+            "tg": tr("работает"),
         }
         # Запуск/остановка обхода плитка показывает не сразу (_show_zapret_busy),
         # а в меню — сразу, иначе мелькнуло бы «выключен»
         zapret_state = self.manager.state if self.manager is not None else ServiceState.STOPPED
-        busy_text = {ServiceState.STARTING: "Запускаю…", ServiceState.STOPPING: "Останавливаю…"}
+        busy_text = {ServiceState.STARTING: tr("Запускаю…"), ServiceState.STOPPING: tr("Останавливаю…")}
         items = []
         for key, tile in self._tray_tiles().items():
             if not tile.switch.isEnabled():
                 detail = busy_text.get(zapret_state) if key == "zapret" else None
                 state, detail = "busy", detail or tile.state.full_text()
             elif key == "dns" and getattr(self, "_dns_restore_pending", False):
-                state, detail = "pending", "включится после проверки"
+                state, detail = "pending", tr("включится после проверки")
             elif tile.property("error"):
-                state, detail = "error", "ошибка"
+                state, detail = "error", tr("ошибка")
             elif tile.switch.isChecked():
                 state, detail = "on", details[key]
             else:
-                state, detail = "off", "выключен"
+                state, detail = "off", tr("выключен")
             items.append((key, self.TRAY_TITLES[key], detail, state))
         return items
 
     def tray_tooltip(self) -> str:
         """Подсказка на значке в трее — то же, что строки меню."""
         lines = ["FlowZap"]
-        for _key, title, detail, state in self.tray_items():
-            if state == "busy":
-                detail = detail[:1].lower() + detail[1:]     # «Применяю…» → «DNS: применяю…»
-            lines.append(f"{title}: {detail}")
-        return "\n".join(lines)
+        for _key, title, detail, _state in self.tray_items():
+            lines.append(title + ": " + detail)
+        return join_text("\n", lines)
 
     def tray_toggle(self, key: str) -> bool:
         """Как щелчок по тумблеру плитки — те же обработчики. False — без окна
@@ -2225,7 +2236,7 @@ class DashboardTab(QWidget):
         self._tg_error = ""
         self._tile_tg.set_error(False)
         self._sw_tg.setEnabled(False)
-        self._tile_tg.set_state(True, "Перезапускаю…")
+        self._tile_tg.set_state(True, tr("Перезапускаю…"))
         self._tg_toggle_event.clear()
         self._tg_gen += 1
         self._tg.restart_async(on_done=self._tg_worker_done)
@@ -2263,7 +2274,7 @@ class DashboardTab(QWidget):
             return
         if not self._sw_tg.isEnabled():
             if on_done:
-                on_done(self._tg_running, "Telegram Proxy сейчас занят другой операцией — повторите позже.")
+                on_done(self._tg_running, tr("Telegram Proxy сейчас занят другой операцией — повторите позже."))
             return
         self._tg_done_cb = on_done
         self._tg_restoring_off = not enable
@@ -2285,7 +2296,7 @@ class DashboardTab(QWidget):
                 log.info("Фоновая служба переустановлена — включаю DNS снова")
                 self._sw_dns.setEnabled(False)
                 self._tile_dns.set_error(False)
-                self._tile_dns.set_state(True, "Применяю…")
+                self._tile_dns.set_state(True, tr("Запуск…"))
                 self._apply_dns_async_tracked(True, pair)
             else:
                 log.info("Фоновой службы нет — DNS провайдера, тумблер выключен")
