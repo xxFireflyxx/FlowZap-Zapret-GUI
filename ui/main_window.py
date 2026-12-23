@@ -26,6 +26,7 @@ from ui.widgets.base import Glyph, button, dot_icon, label, set_tone
 from ui.widgets.navigation import TabBar
 from ui.widgets.popup import open_options
 from ui.widgets.aurora import AuroraBackground
+from ui.widgets.garland import GarlandHeader
 from core.updates.app import find_exe_asset
 from core.updates.releases import FLOWZAP_REPO, get_latest_release
 from core.updates.tgproxy import TG_PROXY_REPO, get_installed_tg_proxy_version
@@ -93,7 +94,7 @@ class MainWindow(QMainWindow):
         theme.animations = ui_cfg.get("animations", True)
         self._build_ui()
         self.apply_theme(ui_cfg.get("theme", DEFAULT_THEME))
-        self.aurora.set_enabled(theme.aurora)
+        self.aurora.set_effects(theme.aurora, theme.animations)
         self._build_tray()
 
         # Окно появляется прозрачным и проявляется после первого кадра Qt
@@ -279,7 +280,8 @@ class MainWindow(QMainWindow):
         if theme.aurora != aurora:
             theme.aurora = aurora
             theme.apply(QApplication.instance())
-            self.aurora.set_enabled(aurora)
+        self.aurora.set_effects(aurora, animations)
+        self._topbar.update()
 
     def changeEvent(self, event) -> None:
         # Свёрнутое окно — сияние на паузе (в трее окно скрыто — это hideEvent самого фона).
@@ -387,6 +389,7 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
 
         self._topbar = self._build_topbar()
+        central.seasonal_frame.connect(self._topbar.advance_lights)
         layout.addWidget(self._topbar)
 
         self.stack = QStackedWidget()
@@ -437,10 +440,10 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(central)
 
-    def _build_topbar(self) -> QWidget:
+    def _build_topbar(self) -> GarlandHeader:
         """Шапка: логотип слева, вкладки по центру, права администратора справа.
         Боковые колонки одной ширины — вкладки стоят ровно по центру окна."""
-        bar = QWidget()
+        bar = GarlandHeader()
         bar.setObjectName("topbar")
         bar.setAttribute(Qt.WA_StyledBackground, True)
         layout = QHBoxLayout(bar)
