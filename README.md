@@ -7,7 +7,7 @@
 [![Скачать](https://img.shields.io/github/v/release/xxFireflyxx/FlowZap-Zapret-GUI?label=%D1%81%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C&style=for-the-badge&color=22e4ff&labelColor=0d0f1c)](https://github.com/xxFireflyxx/FlowZap-Zapret-GUI/releases/latest)
 [![Загрузки](https://img.shields.io/github/downloads/xxFireflyxx/FlowZap-Zapret-GUI/total?label=%D0%B7%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8&style=for-the-badge&color=7c5cff&labelColor=0d0f1c)](https://github.com/xxFireflyxx/FlowZap-Zapret-GUI/releases)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%20%2F%2011-20e39c?style=for-the-badge&labelColor=0d0f1c)](#-установка)
-[![Kaspersky: угроз не обнаружено](https://img.shields.io/badge/Kaspersky-%D1%83%D0%B3%D1%80%D0%BE%D0%B7%20%D0%BD%D0%B5%D1%82-3cffa0?style=for-the-badge&labelColor=0d0f1c)](https://opentip.kaspersky.com/F27705BA2760AF3C5D6A48F365CF996032785B97C3E0CC78E088D7D9B647F8CF/?tab=upload)
+[![Kaspersky: угроз не обнаружено](https://img.shields.io/badge/Kaspersky-%D1%83%D0%B3%D1%80%D0%BE%D0%B7%20%D0%BD%D0%B5%D1%82-3cffa0?style=for-the-badge&labelColor=0d0f1c)](https://opentip.kaspersky.com/2CF974F2602A7C60FE3E4FF1708BC4557F05416ACFE9001C19E7D5A5CAD562FB/?tab=upload)
 
 **Русский** · [English](#english)
 
@@ -179,7 +179,7 @@ FlowZap — приложение для Windows, которое возвраща
 
 ## 🛡️ Проверка безопасности
 
-Kaspersky не обнаружил угроз в проверенном `FlowZap.exe` версии **1.2.1**. [VirusTotal](https://www.virustotal.com/gui/file/f27705ba2760af3c5d6a48f365cf996032785b97c3e0cc78e088d7d9b647f8cf?nocache=1) [Отчёт Kaspersky OpenTIP](https://opentip.kaspersky.com/F27705BA2760AF3C5D6A48F365CF996032785B97C3E0CC78E088D7D9B647F8CF/?tab=upload)
+Kaspersky не обнаружил угроз в проверенном `FlowZap.exe` версии **1.2.2**. [VirusTotal](https://www.virustotal.com/gui/file/2cf974f2602a7c60fe3e4ff1708bc4557f05416acfe9001c19e7d5a5cad562fb?nocache=1) [Отчёт Kaspersky OpenTIP](https://opentip.kaspersky.com/2CF974F2602A7C60FE3E4FF1708BC4557F05416ACFE9001C19E7D5A5CAD562FB/?tab=upload)
 
 О возможных ложных срабатываниях и драйвере WinDivert — [в FAQ](#antivirus).
 
@@ -241,7 +241,7 @@ Telegram пытается подключиться к прокси со стар
 
 <br>
 
-Если антивирус показал предупреждение, проверьте, на какой файл оно указывает. Для `FlowZap.exe` версии **1.2.1** доступны [отчёт VirusTotal](https://www.virustotal.com/gui/file/f27705ba2760af3c5d6a48f365cf996032785b97c3e0cc78e088d7d9b647f8cf?nocache=1) и [отчёт Kaspersky OpenTIP](https://opentip.kaspersky.com/F27705BA2760AF3C5D6A48F365CF996032785B97C3E0CC78E088D7D9B647F8CF/?tab=upload).
+Если антивирус показал предупреждение, проверьте, на какой файл оно указывает. Для `FlowZap.exe` версии **1.2.2** доступны [отчёт VirusTotal](https://www.virustotal.com/gui/file/2cf974f2602a7c60fe3e4ff1708bc4557f05416acfe9001c19e7d5a5cad562fb?nocache=1) и [отчёт Kaspersky OpenTIP](https://opentip.kaspersky.com/2CF974F2602A7C60FE3E4FF1708BC4557F05416ACFE9001C19E7D5A5CAD562FB/?tab=upload).
 
 - **Эвристика FlowZap.** Возможны ложные срабатывания: неподписанная программа, которая запускает службу и меняет сетевые настройки, иногда кажется антивирусу подозрительной. Результат может измениться после обновления антивирусных баз или повторной автоматической проверки, даже если раньше срабатываний не было. Проверка конкретной сборки доступна по ссылке выше.
 - **zapret.** Сам FlowZap драйверов не содержит — обход делает zapret от Flowseal, который FlowZap скачивает при первом запуске. В него входит драйвер WinDivert, и некоторые антивирусы относят его к «потенциально опасным инструментам» (например, `Not-a-virus:RiskTool…WinDivert`): он умеет перехватывать сетевой трафик, а для обхода это и нужно. Так антивирусы реагируют на zapret и без FlowZap.
@@ -337,7 +337,7 @@ FlowZap is a Windows app that brings back Discord and YouTube, connects Telegram
 
 If SmartScreen warns you, click **More info → Run anyway** — FlowZap has no paid code-signing certificate yet. On first launch it may appear twice: for FlowZap itself and for the background service.
 
-🛡️ Kaspersky reported no threats in the scanned `FlowZap.exe` from **FlowZap 1.2.1**. [VirusTotal](https://www.virustotal.com/gui/file/f27705ba2760af3c5d6a48f365cf996032785b97c3e0cc78e088d7d9b647f8cf?nocache=1) [Kaspersky OpenTIP report](https://opentip.kaspersky.com/F27705BA2760AF3C5D6A48F365CF996032785B97C3E0CC78E088D7D9B647F8CF/?tab=upload) · [Antivirus FAQ](#antivirus)
+🛡️ Kaspersky reported no threats in the scanned `FlowZap.exe` from **FlowZap 1.2.2**. [VirusTotal](https://www.virustotal.com/gui/file/2cf974f2602a7c60fe3e4ff1708bc4557f05416acfe9001c19e7d5a5cad562fb?nocache=1) [Kaspersky OpenTIP report](https://opentip.kaspersky.com/2CF974F2602A7C60FE3E4FF1708BC4557F05416ACFE9001C19E7D5A5CAD562FB/?tab=upload) · [Antivirus FAQ](#antivirus)
 
 **Requirements:** Windows 10 or 11 (64-bit).
 
