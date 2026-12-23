@@ -112,7 +112,6 @@ IDLE_PRESET_CHECK_INTERVAL_SEC       = 3 * 24 * 3600  # раз в 3 дня
 IDLE_PRESET_CHECK_IDLE_THRESHOLD_SEC = 2 * 3600        # простой от 2 часов
 IDLE_PRESET_CHECK_POLL_MS            = 10 * 60 * 1000  # как часто проверяем условия
 
-# Как часто проверять связь со службой, пока DNS включён (core/dns/manager.check_service_link)
 DNS_LINK_CHECK_MS = 30 * 1000
 
 # «Запускается / Останавливается» на плитке — только если дольше этого
@@ -783,6 +782,11 @@ class DashboardTab(QWidget):
         self._dnsRestoreFailed.connect(self._on_dns_restore_failed)
         dns_manager.on_restore_failed = lambda error: self._dnsRestoreFailed.emit(error)
         # Пока DNS включён — проверять, жива ли связь со службой (см. check_service_link)
+        self._dns_retry_until = 0.0
+        self._dns_retry_timer = QTimer(self)
+        self._dns_retry_timer.setSingleShot(True)
+        self._dns_retry_timer.timeout.connect(self._retry_startup_dns)
+# Как часто проверять связь со службой, пока DNS включён (core/dns/manager.check_service_link)
         self._dns_link_timer = QTimer(self)
         self._dns_link_timer.setInterval(DNS_LINK_CHECK_MS)
         self._dns_link_timer.timeout.connect(dns_manager.check_service_link_async)
@@ -1653,6 +1657,8 @@ class DashboardTab(QWidget):
             on_done(False, "")
 
     def _on_dns_toggle(self) -> None:
+        self._dns_retry_timer.stop()
+        self._dns_retry_until = 0.0
         self._dns_restore_pending = False   # пользователь решил сам — отложенное не включаем
         pair = dns_manager.get_active_pair(self._config)
         if not self._dns_enabled and pair is None:
@@ -1692,6 +1698,13 @@ class DashboardTab(QWidget):
         # При неудачной смене сервера может продолжать работать предыдущий.
         self._dns_enabled = dns_manager.has_active_dns()
 
+        if (enable and not ok and error == dns_manager.NO_ACTIVE_CONNECTION
+                and not self._dns_enabled and not self._shutting_down
+                and time.monotonic() < self._dns_retry_until):
+            self._dns_retry_timer.start(5000)
+            self._refresh_dns_button_style()
+            return
+        self._dns_retry_until = 0.0
         if not ok:
             self._dns_reapply_pending = False   # новая пара применится при следующем включении
             self._refresh_dns_button_style()
@@ -1724,7 +1737,9 @@ class DashboardTab(QWidget):
             set_text(self._dns_field, pair.get("name") or pair.get("ipv4_main") or "")
             self._dns_field.set_secondary(pair.get("ipv4_main") or pair.get("ipv6_main") or "")
         self._tile_dns.set_state(self._dns_enabled, tr("Включён") if self._dns_enabled else tr("Выключен"))
-        if getattr(self, "_dns_restore_pending", False):
+        if self._dns_retry_timer.isActive():
+            self._tile_dns.set_hint(tr("Ожидание подключения к сети"), "accent")
+        elif getattr(self, "_dns_restore_pending", False):
             self._tile_dns.set_hint(self.DNS_PENDING_HINT, "accent")
         else:
             self._tile_dns.set_hint(tr("При выходе вернутся прежние настройки DNS") if self._dns_enabled
@@ -1811,12 +1826,25 @@ class DashboardTab(QWidget):
         pair = dns_manager.get_active_pair(self._config)
         if pair is None or self._dns_enabled:
             return
+        # При автозапуске PPP может появиться позже физического адаптера.
+        self._dns_retry_until = time.monotonic() + 60
         log.info("Восстанавливаю DNS — был включён при выходе", extra={"section": "Восстановление при запуске"})
         self._sw_dns.setEnabled(False)
         self._tile_dns.set_state(True, tr("Запуск…"))
         # Без окна установки службы: его показываем только на нажатие пользователя
         self._apply_dns_async_tracked(True, pair)
         self._dns_enabled = True
+
+    def _retry_startup_dns(self) -> None:
+        if self._shutting_down or self._dns_busy or self._dns_enabled or not self._dns_retry_until:
+            return
+        pair = dns_manager.get_active_pair(self._config)
+        if pair is None:
+            self._dns_retry_until = 0.0
+            self._refresh_dns_button_style()
+            return
+        self._sw_dns.setEnabled(False)
+        self._apply_dns_async_tracked(True, pair)
 
     def on_dns_changed(self) -> None:
         """Вызывается ParametersTab (on_dns_changed=...), когда пользователь
@@ -2165,6 +2193,8 @@ class DashboardTab(QWidget):
             if not tile.switch.isEnabled():
                 detail = busy_text.get(zapret_state) if key == "zapret" else None
                 state, detail = "busy", detail or tile.state.full_text()
+            elif key == "dns" and self._dns_retry_timer.isActive():
+                state, detail = "pending", tr("Ожидание подключения к сети")
             elif key == "dns" and getattr(self, "_dns_restore_pending", False):
                 state, detail = "pending", tr("включится после проверки")
             elif tile.property("error"):
@@ -2380,6 +2410,7 @@ class DashboardTab(QWidget):
         операцию. Без этого ожидания собственный синхронный сброс DNS ниже мог
         бы менять DNS параллельно с тем же фоновым потоком."""
         self._shutting_down = True
+        self._dns_retry_timer.stop()
         # Окно прячем сразу: уборка ниже может занять несколько секунд, и всё
         # это время окно висело бы «замёрзшим».
         win = self.window()

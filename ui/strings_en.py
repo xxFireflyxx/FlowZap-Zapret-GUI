@@ -184,6 +184,8 @@ ENGLISH = {
     "Включён": "On",
     "При выходе вернутся прежние настройки DNS": "Quitting restores your previous DNS settings",
     "Сейчас используются системные настройки DNS": "Using system DNS settings",
+    "Ожидание подключения к сети": "Waiting for a network connection",
+    "Нет активного сетевого подключения": "No active network connection",
     "Включится после проверки обновлений": "Will turn on after the update check",
     "Не удалось установить: {0}": "Installation failed: {0}",
     "Telegram Proxy неожиданно остановился — подробности в logs/tgproxy.log":

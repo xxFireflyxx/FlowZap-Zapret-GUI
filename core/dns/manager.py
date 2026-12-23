@@ -31,6 +31,7 @@ from core.service.client import ServiceError
 logger = logging.getLogger(__name__)
 
 _DNS_TIMEOUT = 45
+NO_ACTIVE_CONNECTION = "Нет активного сетевого подключения"
 
 # Что включил пользователь (для retry_without_dns): пара или None — выключен;
 # _generation растёт при каждом переключении через apply_dns().
@@ -266,7 +267,7 @@ def _dns_result(reply: dict, enable: bool, pair: dict | None, addresses: list[st
     if enable:
         lines.insert(0, f"{(pair or {}).get('name', '?')} ({', '.join(addresses)})")
     if reply.get("no_adapter"):
-        error = "Нет активного сетевого подключения"
+        error = NO_ACTIVE_CONNECTION
         logger.error(log_block(f"{title} {via}", lines + [error]))
         return error
 
