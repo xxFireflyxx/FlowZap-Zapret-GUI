@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRegion
 
 
 def snow_in_season(day: date) -> bool:
-    return (day.month == 12 and day.day >= 20) or (day.month == 1 and day.day <= 10)
+    return (day.month == 12 and day.day >= 24) or (day.month == 1 and day.day <= 14)
 
 
 # Каждый рисунок задан отрезками одного луча в долях радиуса.

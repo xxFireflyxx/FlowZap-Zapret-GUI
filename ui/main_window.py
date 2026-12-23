@@ -27,6 +27,7 @@ from ui.widgets.navigation import TabBar
 from ui.widgets.popup import open_options
 from ui.widgets.aurora import AuroraBackground
 from ui.widgets.garland import GarlandHeader
+from ui.widgets.winter_intro import create_winter_intro
 from ui.widgets.winter_visit import WinterVisit
 from core.updates.app import find_exe_asset
 from core.updates.releases import FLOWZAP_REPO, get_latest_release
@@ -318,9 +319,12 @@ class MainWindow(QMainWindow):
                 # (медленнее и мягче, чем при смене вкладок). Ступени каскада
                 # считаем тогда же: к этому времени раскладка окончательная.
                 cascade_hide([[self._topbar]] + page_steps(self.stack.currentWidget()))
-                self._intro = IntroSplash(
-                    self.aurora, QIcon(str(_asset_path(self.root, "icon.ico"))),
-                    on_fade_out=self._intro_fade_out)
+                icon = QIcon(str(_asset_path(self.root, "icon.ico")))
+                intro = create_winter_intro(
+                    self.aurora, icon, self._intro_fade_out,
+                    str(_asset_path(self.root, "winter-sleigh.png")))
+                self._intro = intro if intro is not None else IntroSplash(
+                    self.aurora, icon, on_fade_out=self._intro_fade_out)
                 # Стартует в _reveal — когда окно станет видно
 
     _INTRO_CASCADE = dict(first_delay_ms=280, step_ms=330, duration_ms=2300, lift=42)
