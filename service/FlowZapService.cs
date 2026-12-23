@@ -63,8 +63,8 @@ using Microsoft.Win32.SafeHandles;
 [assembly: AssemblyTitle("FlowZap Service")]
 [assembly: AssemblyDescription("Фоновая служба FlowZap: запуск обхода и системные настройки")]
 [assembly: AssemblyProduct("FlowZap")]
-[assembly: AssemblyVersion("1.5.4.0")]
-[assembly: AssemblyFileVersion("1.5.4.0")]
+[assembly: AssemblyVersion("1.5.5.0")]
+[assembly: AssemblyFileVersion("1.5.5.0")]
 
 namespace FlowZap.Service
 {
@@ -72,7 +72,7 @@ namespace FlowZap.Service
     {
         public const string ServiceName = "FlowZapService";
         public const string DisplayName = "FlowZap Service";
-        public const string Version = "1.5.4";
+        public const string Version = "1.5.5";
         public const int Protocol = 1;
         // Файлы пресета (списки, .bin) — сейчас около 2 МБ; сообщение — они в base64
         public const int MaxRequestBytes = 16 * 1024 * 1024;
@@ -1475,7 +1475,8 @@ namespace FlowZap.Service
                 // отключение этого FlowZap всё равно сбросит DNS
                 owner = client;
                 Dictionary<string, object> result = DnsApi.Apply(true, addresses);
-                Log.Write("DNS установлен: " + string.Join(", ", addresses) + " (клиент " + client + ", " + result["method"] + ")");
+                if (((List<string>)result["adapters"]).Count > 0)
+                    Log.Write("DNS установлен: " + string.Join(", ", addresses) + " (клиент " + client + ", " + result["method"] + ")");
                 return result;
             }
         }
@@ -1563,6 +1564,7 @@ namespace FlowZap.Service
             public Guid Id;
             public int Index;
             public NetworkInterfaceType Type;
+            public bool Missing;
         }
 
         static string DescribeDns(string value)
@@ -1604,17 +1606,17 @@ namespace FlowZap.Service
                     {
                         string route;
                         bool hasRoute = gateways.TryGetValue(candidate.Index, out route);
-                        string decision = hasRoute ? "выбран" : routed.Count == 0
-                            ? "выбран, у доступных адаптеров нет маршрута по умолчанию" : "пропущен";
+                        string decision = hasRoute ? "выбран" : "пропущен";
                         diagnostics.Add(candidate.Name + " (" + candidate.Type + ", индекс " + candidate.Index
                             + ") | маршрут по умолчанию: " + (route ?? "нет") + " | " + decision);
                     }
-                    if (targets.Count == 0) diagnostics.Add("Нет подходящих активных адаптеров");
-                    if (routed.Count > 0) targets = routed;
+                    targets = routed;
+                    if (targets.Count == 0) diagnostics.Add("Нет активных адаптеров с маршрутом по умолчанию");
                 }
                 else
                 {
                     Dictionary<Guid, string> names = new Dictionary<Guid, string>();
+                    bool enumerated = false;
                     try
                     {
                         foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
@@ -1622,6 +1624,7 @@ namespace FlowZap.Service
                             Guid id;
                             if (Guid.TryParse(ni.Id, out id)) names[id] = ni.Name;
                         }
+                        enumerated = true;
                     }
                     catch (Exception e) { diagnostics.Add("Не удалось прочитать имена адаптеров: " + e.Message); }
                     foreach (string key in backup.GetValueNames())
@@ -1629,8 +1632,8 @@ namespace FlowZap.Service
                         Guid id;
                         if (!Guid.TryParse(key, out id)) continue;
                         string name;
-                        names.TryGetValue(id, out name);
-                        targets.Add(new Adapter { Id = id, Name = name ?? key });
+                        bool found = names.TryGetValue(id, out name);
+                        targets.Add(new Adapter { Id = id, Name = name ?? key, Missing = enumerated && !found });
                     }
                 }
                 foreach (Adapter adapter in targets)
@@ -1648,6 +1651,12 @@ namespace FlowZap.Service
                         if (saved.Length != 2) throw new InvalidDataException("Повреждена копия DNS");
                         if (saved[0] == "-" && saved[1] == "-")
                             throw new InvalidOperationException("Не удалось прочитать параметры адаптера");
+                        // Сохраняем копию до следующего восстановления, если интерфейс вернётся.
+                        if (!enable && adapter.Missing && current[0] == "-" && current[1] == "-")
+                        {
+                            diagnostics.Add(adapter.Name + " | адаптер отсутствует, восстановление DNS отложено");
+                            continue;
+                        }
                         if (enable)
                         {
                             string[] desired = { Servers(addresses, AddressFamily.InterNetwork),
