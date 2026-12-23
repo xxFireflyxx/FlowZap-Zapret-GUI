@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/banner.png" alt="FlowZap — Discord, YouTube, Telegram и нейросети одной кнопкой" width="100%">
+<img src="docs/banner-winter.png" alt="FlowZap — Discord, YouTube, Telegram и нейросети одной кнопкой" width="100%">
 
 <br>
 
@@ -52,6 +52,7 @@ FlowZap — приложение для Windows, которое возвраща
 - 📱 **Прокси для телефона** — телефон в той же Wi-Fi сети может пользоваться прокси компьютера, подключается по QR-коду.
 - 🎨 **Шесть тем** — Светлая, Земляная, Персиковая, Тёмная, Карбон и Неон, у каждой своё «северное сияние» на фоне.
 - 🚀 **Автозапуск с Windows** и сворачивание в трей.
+- 🎄 **Новогоднее настроение** — с 24 декабря по 14 января FlowZap преображается. А если задержаться на главной вкладке, можно заметить кое-что интересное…
 
 </details>
 
@@ -88,7 +89,9 @@ FlowZap — приложение для Windows, которое возвраща
 </div>
 
 ### Свой DNS и нейросети
-Включите тумблер **«Свой DNS»** на главной — и откроются нейросети и сервисы, которые сами ограничили доступ из России: ChatGPT, Gemini и другие. Это делают встроенные DNS-серверы: для таких сервисов они пропускают запросы через себя. Сервер выбирается во вкладке **Параметры → DNS-серверы**: там встроенные серверы и время их ответа, можно добавить свой. При выходе из FlowZap возвращается DNS провайдера.
+На главной вкладке нажмите на название сервера в блоке **«Свой DNS»**, выберите сервер и включите тумблер. От выбранного сервера зависит, какие сервисы откроются, в том числе ChatGPT и Gemini. В разделе **Параметры → DNS-серверы** можно сравнить время ответа серверов и добавить свой.
+
+Когда вы отключаете «Свой DNS» или выходите из FlowZap, программа восстанавливает прежние настройки DNS, включая адреса, которые вы указали вручную.
 
 ### Telegram Proxy
 1. Включите тумблер **«Telegram Proxy»** на главной.
@@ -209,7 +212,16 @@ Telegram пытается подключиться к прокси со стар
 
 <br>
 
-Их блокирует не провайдер, а сами сервисы — по стране. Обход zapret тут не поможет, а **свой DNS** поможет: встроенные серверы FlowZap подставляют для таких сайтов свои адреса и пропускают запросы через себя. Включите тумблер «Свой DNS» на главной. Какие именно сервисы открываются — решает выбранный DNS-сервер; если какой-то не открылся, попробуйте другой во вкладке **Параметры → DNS-серверы**.
+Некоторые встроенные DNS-серверы направляют запросы к поддерживаемым сайтам через свои серверы. Для проверки включите **«Свой DNS»** на главной вкладке. Запускать zapret для этого не нужно. Если сайт не открылся, нажмите на название DNS-сервера и выберите другой.
+
+</details>
+
+<details>
+<summary><b>Почему при запуске Windows «Свой DNS» ждёт подключения к сети?</b></summary>
+
+<br>
+
+Иногда FlowZap запускается раньше, чем Windows успевает подключиться к сети. Если «Свой DNS» был включён, FlowZap показывает «Ожидание подключения к сети» и повторяет попытку каждые 5 секунд в течение минуты. Если сеть появилась позже, включите «Свой DNS» вручную на главной вкладке.
 
 </details>
 
@@ -307,12 +319,14 @@ FlowZap is a Windows app that brings back Discord and YouTube, connects Telegram
 - 🛡️ **Block bypass** — FlowZap tests every zapret preset against Discord, YouTube, Google and Cloudflare, shows per-service results as colored tags and picks the best one.
 - ✍️ **Signed updates** — every FlowZap update is signed by the author; a tampered or corrupted one won't be installed.
 - 📢 **Announcements** — important notes from the author appear as a dismissible banner on the home screen; they are signed too, no ads.
-- 🌐 **Custom DNS** — opens ChatGPT, Gemini and other AI services that geo-block Russia; one switch, applied in a fraction of a second.
+- 🌐 **Custom DNS** — click the server name on the home screen to choose a server, then turn on Custom DNS. Access to ChatGPT, Gemini and other services depends on the server you choose. Turning off Custom DNS or exiting FlowZap restores your previous DNS settings, including any addresses you entered manually.
 - ✈️ **Telegram Proxy** — built into FlowZap, no extra apps or tray icons; connect Telegram with one button.
 - 🔐 **No admin rights** — a small background service (FlowZap Service) is installed once with a single UAC prompt.
 - ⬇️ **Downloads everything itself** — zapret is fetched and checksum-verified on first start.
 - 🔄 **One-click updates** for FlowZap, zapret and TG Proxy.
-- 💾 **Restores state** after a Windows reboot; 🎮 **Game Filter**; 📱 **proxy for your phone**; 🎨 **six themes**, each with its own live aurora background.
+- 💾 **Restores state** after a Windows reboot. If Custom DNS was enabled and the network is still connecting, FlowZap retries every 5 seconds for up to a minute. If the connection comes up later, turn Custom DNS on manually.
+- 🎮 **Game Filter**, 📱 **proxy for your phone** and 🎨 **six themes**, each with its own live aurora background.
+- 🎄 **Holiday lights** — from December 24 through January 14, FlowZap gets a festive look. Stay on the home screen for a while and you might spot something…
 
 ### Installation
 
