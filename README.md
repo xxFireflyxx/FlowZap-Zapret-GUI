@@ -68,7 +68,9 @@ FlowZap — приложение для Windows, которое возвраща
 > [!TIP]
 > Windows SmartScreen может показать «Windows защитила ваш компьютер» — у FlowZap пока нет платной цифровой подписи. Нажмите **Подробнее → Выполнить в любом случае**. При первом запуске это окно может появиться **дважды**: для самого FlowZap и для фоновой службы. Перед этим Защитник Windows может на несколько секунд проверить файл в облаке — это нормально.
 
-**Требования:** Windows 10 или 11 (64-бит), интернет для первой загрузки zapret.
+**Требования:** Windows 10 (версия 1809 или новее) или Windows 11, 64-битная система. Для первой загрузки zapret нужен интернет.
+
+Рекомендуем иметь 1 ГБ свободной оперативной памяти и 200 МБ свободного места на диске для установки и обновлений.
 
 <img src="docs/winter/divider.svg" alt="" width="100%">
 
@@ -346,7 +348,9 @@ If SmartScreen warns you, click **More info → Run anyway** — FlowZap has no 
 
 🛡️ Kaspersky reported no threats in the scanned `FlowZap.exe` from **FlowZap 1.2.2**. [VirusTotal](https://www.virustotal.com/gui/file/2cf974f2602a7c60fe3e4ff1708bc4557f05416acfe9001c19e7d5a5cad562fb?nocache=1) [Kaspersky OpenTIP report](https://opentip.kaspersky.com/2CF974F2602A7C60FE3E4FF1708BC4557F05416ACFE9001C19E7D5A5CAD562FB/?tab=upload) · [Antivirus FAQ](#antivirus)
 
-**Requirements:** Windows 10 or 11 (64-bit).
+**Requirements:** 64-bit Windows 10 (version 1809 or later) or Windows 11. An internet connection is required for the initial zapret download.
+
+We recommend 1 GB of available RAM and 200 MB of free disk space for installation and updates.
 
 ### License
 
