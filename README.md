@@ -18,8 +18,8 @@ FlowZap — приложение для Windows, которое возвраща
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png">
-  <img src="docs/screenshots/home-light.png" alt="Главный экран FlowZap: обход, DNS и Telegram Proxy включены" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/winter/home-dark.png">
+  <img src="docs/winter/home-light.png" alt="Главный экран FlowZap: обход, DNS и Telegram Proxy включены" width="100%">
 </picture>
 
 </div>
@@ -27,7 +27,7 @@ FlowZap — приложение для Windows, которое возвраща
 > [!NOTE]
 > FlowZap активно развивается. Что-то не работает — [напишите в Issues](../../issues/new), это очень помогает.
 
----
+<img src="docs/winter/divider.svg" alt="" width="100%">
 
 ## ✨ Что умеет
 
@@ -56,7 +56,8 @@ FlowZap — приложение для Windows, которое возвраща
 
 </details>
 
----
+<br>
+<img src="docs/winter/divider.svg" alt="" width="100%">
 
 ## 📥 Установка
 
@@ -69,7 +70,7 @@ FlowZap — приложение для Windows, которое возвраща
 
 **Требования:** Windows 10 или 11 (64-бит), интернет для первой загрузки zapret.
 
----
+<img src="docs/winter/divider.svg" alt="" width="100%">
 
 ## 🚀 Первый запуск
 
@@ -112,7 +113,7 @@ FlowZap — приложение для Windows, которое возвраща
 Прокси работает, пока компьютер включён и FlowZap запущен.
 
 
----
+<img src="docs/winter/divider.svg" alt="" width="100%">
 
 ## 🖼️ Интерфейс
 
@@ -185,7 +186,7 @@ Kaspersky не обнаружил угроз в проверенном `FlowZap.
 
 Обновления FlowZap и объявления автора подписаны цифровой подписью: приложение проверяет её и отклоняет подменённые или повреждённые файлы.
 
----
+<img src="docs/winter/divider.svg" alt="" width="100%">
 
 ## ❓ Частые вопросы
 
@@ -298,7 +299,13 @@ Telegram пытается подключиться к прокси со стар
 
 <div align="center">
 
-⭐ **Если FlowZap помог — поставьте звезду, это лучшая мотивация развивать проект!**
+<img src="docs/winter/footer.png" alt="Заснеженный домик, праздничная ёлка и падающая звезда под северным сиянием" width="100%">
+
+**Успели загадать желание?** ✨
+
+Если FlowZap вам пригодился, зажгите ещё одну звёздочку — нажмите **Star** вверху страницы.
+
+*С Новым годом! Пусть те, кто вам дорог, всегда будут на связи.*
 
 </div>
 
@@ -344,3 +351,5 @@ If SmartScreen warns you, click **More info → Run anyway** — FlowZap has no 
 ### License
 
 **© 2026 [xxFireflyxx](https://github.com/xxFireflyxx). All rights reserved** — see [LICENSE](LICENSE). You may download FlowZap for free from here or [GitLab](https://gitlab.com/xx_firefly_xx/flowzap), use it, share the link and read the code. Copying the code, publishing your own builds or modified versions, or making money from the program requires the author's permission.
+
+<p align="center"><em>Happy New Year! Thanks for using FlowZap.</em> 🎄</p>
